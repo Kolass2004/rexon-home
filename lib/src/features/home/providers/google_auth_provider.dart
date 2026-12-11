@@ -1,0 +1,404 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter_riverpod/legacy.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
+import 'package:rexon_home/src/core/services/firebase_sync_service.dart';
+import 'package:rexon_home/src/features/home/services/background_sync_service.dart';
+
+const String kFirebaseWebClientId =
+    '598240187955-nicf7dmprv7bsaphpq7u47q2c2jg1f2t.apps.googleusercontent.com';
+
+const List<String> kGoogleApiScopes = <String>[
+  'https://www.googleapis.com/auth/calendar.readonly',
+  'https://www.googleapis.com/auth/gmail.readonly',
+];
+
+class GoogleAuthState {
+  final GoogleSignInAccount? user;
+  final String? email;
+  final String? displayName;
+  final String? userId;
+  final String? firebaseUid;
+  final bool hasScopes;
+  final bool isBusy;
+  final bool isRestoring;
+  final String? error;
+
+  const GoogleAuthState({
+    this.user,
+    this.email,
+    this.displayName,
+    this.userId,
+    this.firebaseUid,
+    this.hasScopes = false,
+    this.isBusy = false,
+    this.isRestoring = true,
+    this.error,
+  });
+
+  bool get isSignedIn =>
+      user != null || (email != null && email!.isNotEmpty);
+
+  bool get isFirebaseLinked =>
+      firebaseUid != null && firebaseUid!.isNotEmpty;
+
+  String get effectiveEmail => user?.email ?? email ?? '';
+
+  String? get effectiveDisplayName => user?.displayName ?? displayName;
+
+  GoogleAuthState copyWith({
+    GoogleSignInAccount? user,
+    bool clearUser = false,
+    String? email,
+    String? displayName,
+    String? userId,
+    String? firebaseUid,
+    bool? hasScopes,
+    bool? isBusy,
+    bool? isRestoring,
+    String? error,
+    bool clearError = false,
+  }) {
+    return GoogleAuthState(
+      user: clearUser ? null : (user ?? this.user),
+      email: clearUser ? null : (email ?? this.email),
+      displayName: clearUser ? null : (displayName ?? this.displayName),
+      userId: clearUser ? null : (userId ?? this.userId),
+      firebaseUid: clearUser ? null : (firebaseUid ?? this.firebaseUid),
+      hasScopes: hasScopes ?? this.hasScopes,
+      isBusy: isBusy ?? this.isBusy,
+      isRestoring: isRestoring ?? this.isRestoring,
+      error: clearError ? null : (error ?? this.error),
+    );
+  }
+}
+
+class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
+  static const _storage = FlutterSecureStorage();
+  static const _savedAccountKey = 'rexon_home_google_account_v1';
+
+  StreamSubscription<GoogleSignInAuthenticationEvent>? _authSub;
+  bool _initialized = false;
+
+  GoogleAuthNotifier() : super(const GoogleAuthState()) {
+    _init();
+  }
+
+  Future<void> _ensureInitialized() async {
+    if (_initialized) return;
+    await GoogleSignIn.instance.initialize(
+      serverClientId: kFirebaseWebClientId,
+    );
+    _authSub ??= GoogleSignIn.instance.authenticationEvents.listen(
+      _onAuthEvent,
+      onError: (_) {},
+    );
+    _initialized = true;
+  }
+
+  Future<void> _init() async {
+    try {
+      // Read saved session first so UI can render cached data without flashing
+      // a "Connect Google" prompt while Play Services initializes.
+      final raw = await _storage.read(key: _savedAccountKey);
+      String? savedEmail;
+      String? savedName;
+      String? savedId;
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map<String, dynamic>) {
+          savedEmail = decoded['email'] as String?;
+          savedName = decoded['displayName'] as String?;
+          savedId = decoded['id'] as String?;
+          if (savedEmail != null && savedEmail.isNotEmpty) {
+            state = GoogleAuthState(
+              email: savedEmail,
+              displayName: savedName,
+              userId: savedId,
+              firebaseUid: FirebaseSyncService.currentUid,
+              hasScopes: true,
+              isRestoring: false,
+            );
+          }
+        }
+      }
+
+      await _ensureInitialized();
+      if (savedEmail == null || savedEmail.isEmpty) {
+        state = state.copyWith(
+          firebaseUid: FirebaseSyncService.currentUid,
+          isRestoring: false,
+        );
+        return;
+      }
+
+      final accessToken = await _fetchAccessToken(
+        email: savedEmail,
+        userId: savedId,
+        promptIfUnauthorized: false,
+      );
+
+      var fbUid = FirebaseSyncService.currentUid;
+      if (fbUid == null && accessToken != null && accessToken.isNotEmpty) {
+        fbUid = await FirebaseSyncService.signInWithGoogleTokens(
+          accessToken: accessToken,
+        );
+      }
+
+      state = GoogleAuthState(
+        email: savedEmail,
+        displayName: savedName,
+        userId: savedId,
+        firebaseUid: fbUid,
+        hasScopes: accessToken != null,
+        isRestoring: false,
+      );
+    } catch (_) {
+      state = state.copyWith(isRestoring: false);
+    }
+  }
+
+  Future<void> _persistAccount({
+    required String email,
+    String? displayName,
+    String? userId,
+  }) async {
+    try {
+      await _storage.write(
+        key: _savedAccountKey,
+        value: jsonEncode({
+          'email': email,
+          'displayName': displayName,
+          'id': userId,
+        }),
+      );
+    } catch (_) {}
+  }
+
+  Future<String?> _fetchAccessToken({
+    String? email,
+    String? userId,
+    required bool promptIfUnauthorized,
+  }) async {
+    final tokens = await GoogleSignInPlatform.instance
+        .clientAuthorizationTokensForScopes(
+      ClientAuthorizationTokensForScopesParameters(
+        request: AuthorizationRequestDetails(
+          scopes: kGoogleApiScopes,
+          userId: userId,
+          email: email,
+          promptIfUnauthorized: promptIfUnauthorized,
+        ),
+      ),
+    );
+    return tokens?.accessToken;
+  }
+
+  Future<void> _onAuthEvent(GoogleSignInAuthenticationEvent event) async {
+    final user = switch (event) {
+      GoogleSignInAuthenticationEventSignIn() => event.user,
+      GoogleSignInAuthenticationEventSignOut() => null,
+    };
+
+    if (user == null) {
+      await _storage.delete(key: _savedAccountKey);
+      state = const GoogleAuthState(isRestoring: false);
+      return;
+    }
+
+    await _persistAccount(
+      email: user.email,
+      displayName: user.displayName,
+      userId: user.id,
+    );
+
+    var granted = false;
+    String? accessToken;
+    try {
+      final auth =
+          await user.authorizationClient.authorizationForScopes(kGoogleApiScopes);
+      accessToken = auth?.accessToken;
+      granted = auth != null;
+    } catch (_) {}
+
+    final fbUid = await FirebaseSyncService.signInWithGoogleTokens(
+      idToken: user.authentication.idToken,
+      accessToken: accessToken,
+    );
+
+    state = state.copyWith(
+      user: user,
+      email: user.email,
+      displayName: user.displayName,
+      userId: user.id,
+      firebaseUid: fbUid ?? FirebaseSyncService.currentUid,
+      hasScopes: granted,
+      isBusy: false,
+      clearError: true,
+    );
+  }
+
+  Future<void> signIn() async {
+    state = state.copyWith(isBusy: true, clearError: true);
+    try {
+      await _ensureInitialized();
+
+      final account = await GoogleSignIn.instance.authenticate(
+        scopeHint: kGoogleApiScopes,
+      );
+      await _persistAccount(
+        email: account.email,
+        displayName: account.displayName,
+        userId: account.id,
+      );
+
+      var granted = false;
+      String? accessToken;
+      try {
+        final existing = await account.authorizationClient
+            .authorizationForScopes(kGoogleApiScopes);
+        if (existing != null) {
+          accessToken = existing.accessToken;
+          granted = true;
+        } else {
+          final auth =
+              await account.authorizationClient.authorizeScopes(kGoogleApiScopes);
+          accessToken = auth.accessToken;
+          granted = true;
+        }
+      } catch (e) {
+        final fbUid = await FirebaseSyncService.signInWithGoogleTokens(
+          idToken: account.authentication.idToken,
+        );
+        state = state.copyWith(
+          user: account,
+          email: account.email,
+          displayName: account.displayName,
+          userId: account.id,
+          firebaseUid: fbUid ?? FirebaseSyncService.currentUid,
+          hasScopes: false,
+          isBusy: false,
+          error: _formatError(e),
+        );
+        return;
+      }
+
+      final fbUid = await FirebaseSyncService.signInWithGoogleTokens(
+        idToken: account.authentication.idToken,
+        accessToken: accessToken,
+      );
+
+      state = state.copyWith(
+        user: account,
+        email: account.email,
+        displayName: account.displayName,
+        userId: account.id,
+        firebaseUid: fbUid ?? FirebaseSyncService.currentUid,
+        hasScopes: granted,
+        isBusy: false,
+        isRestoring: false,
+        clearError: true,
+      );
+      if (granted) {
+        await BackgroundSyncService.requestNotificationPermission();
+      }
+    } catch (e) {
+      state = state.copyWith(isBusy: false, error: _formatError(e));
+    }
+  }
+
+  Future<void> authorizeCalendarAndMail() async {
+    if (!state.isSignedIn) return;
+    state = state.copyWith(isBusy: true, clearError: true);
+    try {
+      await _ensureInitialized();
+      if (state.user != null) {
+        await state.user!.authorizationClient.authorizeScopes(kGoogleApiScopes);
+      } else {
+        final token = await _fetchAccessToken(
+          email: state.email,
+          userId: state.userId,
+          promptIfUnauthorized: true,
+        );
+        if (token == null) {
+          state = state.copyWith(
+            isBusy: false,
+            error: 'Authorization was not granted.',
+          );
+          return;
+        }
+      }
+      state = state.copyWith(
+        hasScopes: true,
+        isBusy: false,
+        clearError: true,
+      );
+      await BackgroundSyncService.requestNotificationPermission();
+    } catch (e) {
+      state = state.copyWith(isBusy: false, error: _formatError(e));
+    }
+  }
+
+  Future<Map<String, String>?> getAuthHeaders() async {
+    await _ensureInitialized();
+    final user = state.user;
+    if (user != null) {
+      return user.authorizationClient.authorizationHeaders(kGoogleApiScopes);
+    }
+    if (state.email == null || state.email!.isEmpty) return null;
+    final accessToken = await _fetchAccessToken(
+      email: state.email,
+      userId: state.userId,
+      promptIfUnauthorized: false,
+    );
+    if (accessToken == null) return null;
+    return <String, String>{
+      'Authorization': 'Bearer $accessToken',
+      'X-Goog-AuthUser': '0',
+    };
+  }
+
+  Future<void> signOut() async {
+    state = state.copyWith(isBusy: true, clearError: true);
+    try {
+      await BackgroundSyncService.configure(email: null, enabled: false);
+      await FirebaseSyncService.signOut();
+      await _storage.delete(key: _savedAccountKey);
+      await _ensureInitialized();
+      await GoogleSignIn.instance.signOut();
+    } catch (_) {}
+    state = const GoogleAuthState(isRestoring: false);
+  }
+
+  String _formatError(Object e) {
+    if (e is UnimplementedError) {
+      return 'Native Google Sign-In plugin not loaded. Stop the app and run a full rebuild (flutter run / reinstall APK).';
+    }
+    if (e is GoogleSignInException) {
+      if (e.code == GoogleSignInExceptionCode.canceled) {
+        return 'Sign-in cancelled.';
+      }
+      final desc = e.description ?? e.code.name;
+      if (e.code == GoogleSignInExceptionCode.clientConfigurationError ||
+          desc.contains('serverClientId')) {
+        return 'OAuth client missing in google-services.json. Enable Google Sign-In & add SHA-1 (48:7D:81:08:09:D5:EC:35:A8:8C:8E:07:60:F7:25:2C:7A:A7:70:53) in Firebase Console, then replace google-services.json.';
+      }
+      return desc;
+    }
+    return e.toString();
+  }
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    super.dispose();
+  }
+}
+
+final googleAuthProvider =
+    StateNotifierProvider<GoogleAuthNotifier, GoogleAuthState>((ref) {
+  return GoogleAuthNotifier();
+});
+

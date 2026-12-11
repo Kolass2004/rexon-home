@@ -1,0 +1,957 @@
+package `in`.rexonspace.rexon_home
+
+import android.Manifest
+import android.accounts.Account
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.util.Log
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import com.google.android.gms.tasks.Tasks
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.max
+
+object HomeBackgroundSync {
+  private const val TAG = "RexonHomeSync"
+  private const val PREFS_NAME = "rexon_home_sync"
+
+  private const val KEY_ENABLED = "sync_enabled"
+  private const val KEY_EMAIL = "account_email"
+  private const val KEY_SEEN_MAILS = "seen_mail_ids"
+  private const val KEY_MAIL_SEEDED = "mail_seeded"
+  private const val KEY_CAL_SEEDED = "cal_seeded"
+  private const val KEY_NOTIFIED_EVENTS = "notified_event_keys"
+  private const val KEY_SEEN_BLOGS = "seen_blog_ids"
+  private const val KEY_BLOG_SEEDED = "blog_seeded"
+  private const val KEY_HERMES_URL = "hermes_base_url"
+  private const val KEY_HERMES_KEY = "hermes_api_key"
+  private const val KEY_SEEN_HERMES_CRONS = "seen_hermes_cron_ids"
+  private const val KEY_HERMES_CRON_SEEDED = "hermes_cron_seeded"
+  private const val KEY_HERMES_JOB_RUNS = "hermes_job_last_runs_json"
+  private const val KEY_LAST_SYNC_MS = "last_sync_ms"
+
+  private const val DEFAULT_HERMES_URL = "https://hermes-api.rexonspace.in"
+  private const val DEFAULT_HERMES_KEY =
+      "397b23697428ef08a040f4744b4af3debce9bfaea0248acdbf776c94273139a0"
+
+  private const val CHANNEL_EVENTS = "rexon_events"
+  private const val CHANNEL_MAIL = "rexon_mail"
+  private const val CHANNEL_BLOGS = "rexon_blogs"
+  private const val CHANNEL_HERMES = "rexon_hermes"
+
+  private const val REQ_PERIODIC_SYNC = 1001
+  private const val REQ_EVENT_WAKE = 1002
+  private const val FIVE_MINUTES_MS = 5L * 60L * 1000L
+  private const val THIRTY_MINUTES_MS = 30L * 60L * 1000L
+
+  private val SCOPES =
+      listOf(
+          Scope("https://www.googleapis.com/auth/calendar.readonly"),
+          Scope("https://www.googleapis.com/auth/gmail.readonly"),
+      )
+
+  fun configure(
+      context: Context,
+      email: String?,
+      enabled: Boolean,
+      seedMailIds: List<String>?,
+      seedEndedEventKeys: List<String>?,
+      seedBlogIds: List<String>? = null,
+  ) {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val prevEmail = prefs.getString(KEY_EMAIL, null)
+    val accountChanged = !email.isNullOrEmpty() && prevEmail != null && prevEmail != email
+
+    val seenMails =
+        if (accountChanged) mutableSetOf()
+        else prefs.getStringSet(KEY_SEEN_MAILS, emptySet())?.toMutableSet() ?: mutableSetOf()
+    val notifiedEvents =
+        if (accountChanged) mutableSetOf()
+        else prefs.getStringSet(KEY_NOTIFIED_EVENTS, emptySet())?.toMutableSet() ?: mutableSetOf()
+    val seenBlogs =
+        prefs.getStringSet(KEY_SEEN_BLOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
+
+    var mailSeeded = if (accountChanged) false else prefs.getBoolean(KEY_MAIL_SEEDED, false)
+    var calSeeded = if (accountChanged) false else prefs.getBoolean(KEY_CAL_SEEDED, false)
+    var blogSeeded = prefs.getBoolean(KEY_BLOG_SEEDED, false)
+
+    if (!seedMailIds.isNullOrEmpty()) {
+      seenMails.addAll(seedMailIds)
+      mailSeeded = true
+    }
+    if (!seedEndedEventKeys.isNullOrEmpty()) {
+      notifiedEvents.addAll(seedEndedEventKeys)
+      calSeeded = true
+    }
+    if (!seedBlogIds.isNullOrEmpty()) {
+      seenBlogs.addAll(seedBlogIds)
+      blogSeeded = true
+    }
+
+    val trimmedMails = seenMails.toList().takeLast(120).toSet()
+    val trimmedEvents = notifiedEvents.toList().takeLast(120).toSet()
+    val trimmedBlogs = seenBlogs.toList().takeLast(150).toSet()
+
+    prefs
+        .edit()
+        .putBoolean(KEY_ENABLED, enabled)
+        .putString(KEY_EMAIL, email)
+        .putStringSet(KEY_SEEN_MAILS, trimmedMails)
+        .putStringSet(KEY_NOTIFIED_EVENTS, trimmedEvents)
+        .putStringSet(KEY_SEEN_BLOGS, trimmedBlogs)
+        .putBoolean(KEY_MAIL_SEEDED, mailSeeded)
+        .putBoolean(KEY_CAL_SEEDED, calSeeded)
+        .putBoolean(KEY_BLOG_SEEDED, blogSeeded)
+        .apply()
+
+    if (enabled) {
+      ensureChannels(context)
+      scheduleAlarm(context, REQ_PERIODIC_SYNC, System.currentTimeMillis() + FIVE_MINUTES_MS)
+    } else {
+      cancelAlarms(context)
+    }
+  }
+
+  fun seedKnownItems(
+      context: Context,
+      mailIds: List<String>,
+      endedEventKeys: List<String>,
+      blogIds: List<String> = emptyList(),
+      hermesCronIds: List<String> = emptyList(),
+  ) {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val seenMails = prefs.getStringSet(KEY_SEEN_MAILS, emptySet())?.toMutableSet() ?: mutableSetOf()
+    val notifiedEvents =
+        prefs.getStringSet(KEY_NOTIFIED_EVENTS, emptySet())?.toMutableSet() ?: mutableSetOf()
+    val seenBlogs =
+        prefs.getStringSet(KEY_SEEN_BLOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
+    val seenCrons =
+        prefs.getStringSet(KEY_SEEN_HERMES_CRONS, emptySet())?.toMutableSet() ?: mutableSetOf()
+
+    if (mailIds.isNotEmpty()) {
+      seenMails.addAll(mailIds)
+    }
+    if (endedEventKeys.isNotEmpty()) {
+      notifiedEvents.addAll(endedEventKeys)
+    }
+    if (blogIds.isNotEmpty()) {
+      seenBlogs.addAll(blogIds)
+    }
+    if (hermesCronIds.isNotEmpty()) {
+      seenCrons.addAll(hermesCronIds)
+    }
+
+    prefs
+        .edit()
+        .putStringSet(KEY_SEEN_MAILS, seenMails.toList().takeLast(120).toSet())
+        .putStringSet(KEY_NOTIFIED_EVENTS, notifiedEvents.toList().takeLast(120).toSet())
+        .putStringSet(KEY_SEEN_BLOGS, seenBlogs.toList().takeLast(150).toSet())
+        .putStringSet(KEY_SEEN_HERMES_CRONS, seenCrons.toList().takeLast(150).toSet())
+        .putBoolean(KEY_MAIL_SEEDED, prefs.getBoolean(KEY_MAIL_SEEDED, false) || mailIds.isNotEmpty())
+        .putBoolean(KEY_CAL_SEEDED, prefs.getBoolean(KEY_CAL_SEEDED, false) || endedEventKeys.isNotEmpty())
+        .putBoolean(KEY_BLOG_SEEDED, prefs.getBoolean(KEY_BLOG_SEEDED, false) || blogIds.isNotEmpty())
+        .putBoolean(KEY_HERMES_CRON_SEEDED, prefs.getBoolean(KEY_HERMES_CRON_SEEDED, false) || hermesCronIds.isNotEmpty())
+        .apply()
+  }
+
+  fun configureHermes(context: Context, baseUrl: String, apiKey: String) {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    prefs
+        .edit()
+        .putString(KEY_HERMES_URL, baseUrl.trim().trimEnd('/').ifEmpty { DEFAULT_HERMES_URL })
+        .putString(KEY_HERMES_KEY, apiKey.trim().ifEmpty { DEFAULT_HERMES_KEY })
+        .apply()
+  }
+
+  fun postHermesNotification(
+      context: Context,
+      sessionId: String,
+      title: String,
+      body: String,
+      notifTag: String,
+  ) {
+    ensureChannels(context)
+    val launch =
+        appLaunchIntent(context)?.apply {
+          addFlags(
+              Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                  Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                  Intent.FLAG_ACTIVITY_NEW_TASK)
+          putExtra("hermes_session_id", sessionId)
+        }
+    postNotification(
+        context = context,
+        channelId = CHANNEL_HERMES,
+        notifId = notifTag.hashCode(),
+        title = title,
+        body = body,
+        contentIntent = launch,
+    )
+  }
+
+  fun getStatus(context: Context): Map<String, Any> {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    return mapOf(
+        "enabled" to prefs.getBoolean(KEY_ENABLED, true),
+        "lastSyncMs" to prefs.getLong(KEY_LAST_SYNC_MS, 0L),
+        "hasNotificationPermission" to canPostNotifications(context),
+        "email" to (prefs.getString(KEY_EMAIL, "") ?: ""),
+    )
+  }
+
+  fun rescheduleFromBoot(context: Context) {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val enabled = prefs.getBoolean(KEY_ENABLED, false)
+    if (enabled) {
+      ensureChannels(context)
+      scheduleAlarm(context, REQ_PERIODIC_SYNC, System.currentTimeMillis() + 15_000L)
+    }
+  }
+
+  fun runSyncNow(context: Context): Boolean {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val enabled = prefs.getBoolean(KEY_ENABLED, false)
+    val email = prefs.getString(KEY_EMAIL, null)
+    if (!enabled) {
+      cancelAlarms(context)
+      return false
+    }
+
+    ensureChannels(context)
+
+    val nowMs = System.currentTimeMillis()
+    // Schedule next 5-minute run upfront so even a network blip preserves the cadence.
+    scheduleAlarm(context, REQ_PERIODIC_SYNC, nowMs + FIVE_MINUTES_MS)
+
+    var anySuccess = false
+
+    try {
+      RexonWidgets.fetchWeatherToStore(context)
+    } catch (e: Exception) {
+      Log.w(TAG, "Widget weather sync error: ${e.message}")
+    }
+
+    try {
+      RexonWidgets.fetchStatusToStore(context)
+    } catch (e: Exception) {
+      Log.w(TAG, "Widget status sync error: ${e.message}")
+    }
+
+    try {
+      syncBlogs(context)
+      anySuccess = true
+    } catch (e: Exception) {
+      Log.w(TAG, "Blog sync error: ${e.message}")
+    }
+
+    try {
+      syncHermesCronMessages(context)
+      anySuccess = true
+    } catch (e: Exception) {
+      Log.w(TAG, "Hermes cron sync error: ${e.message}")
+    }
+
+    if (!email.isNullOrEmpty()) {
+      val token = fetchSilentToken(context, email)
+      if (token != null) {
+        anySuccess = true
+        var nextEventWakeMs: Long? = null
+        try {
+          nextEventWakeMs = syncCalendarEvents(context, token, nowMs)
+        } catch (e: Exception) {
+          Log.w(TAG, "Calendar sync error: ${e.message}")
+        }
+
+        try {
+          syncGmailMessages(context, token, email, nowMs)
+        } catch (e: Exception) {
+          Log.w(TAG, "Gmail sync error: ${e.message}")
+        }
+
+        if (nextEventWakeMs != null && nextEventWakeMs > System.currentTimeMillis()) {
+          scheduleAlarm(context, REQ_EVENT_WAKE, nextEventWakeMs)
+        }
+      }
+    }
+
+    prefs.edit().putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis()).apply()
+    try {
+      RexonWidgets.updateAllWidgets(context)
+    } catch (_: Exception) {}
+    return anySuccess
+  }
+
+  private fun fetchSilentToken(context: Context, email: String): String? {
+    return try {
+      val request =
+          AuthorizationRequest.builder()
+              .setRequestedScopes(SCOPES)
+              .setAccount(Account(email, "com.google"))
+              .build()
+      val result = Tasks.await(Identity.getAuthorizationClient(context).authorize(request))
+      if (result.hasResolution()) null else result.accessToken
+    } catch (e: Exception) {
+      Log.w(TAG, "Silent token fetch failed: ${e.message}")
+      null
+    }
+  }
+
+  private fun syncCalendarEvents(context: Context, token: String, nowMs: Long): Long? {
+    val startOfToday = Calendar.getInstance().apply {
+      timeInMillis = nowMs
+      set(Calendar.HOUR_OF_DAY, 0)
+      set(Calendar.MINUTE, 0)
+      set(Calendar.SECOND, 0)
+      set(Calendar.MILLISECOND, 0)
+    }
+    val startOfTomorrow = Calendar.getInstance().apply {
+      timeInMillis = startOfToday.timeInMillis
+      add(Calendar.DAY_OF_MONTH, 1)
+    }
+
+    val startMs = startOfToday.timeInMillis
+    val tomorrowMs = startOfTomorrow.timeInMillis
+
+    val url =
+        "https://www.googleapis.com/calendar/v3/calendars/primary/events" +
+            "?timeMin=${URLEncoder.encode(toRfc3339Local(startMs), "UTF-8")}" +
+            "&timeMax=${URLEncoder.encode(toRfc3339Local(tomorrowMs), "UTF-8")}" +
+            "&singleEvents=true&orderBy=startTime&maxResults=50"
+
+    val body = httpGetJson(url, token) ?: return null
+    val root = JSONObject(body)
+    val items = root.optJSONArray("items") ?: JSONArray()
+
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val notified =
+        prefs.getStringSet(KEY_NOTIFIED_EVENTS, emptySet())?.toMutableSet() ?: mutableSetOf()
+    val calSeeded = prefs.getBoolean(KEY_CAL_SEEDED, false)
+
+    var earliestWake: Long? = null
+    val widgetEvents = JSONArray()
+    var nextEventTitle: String? = null
+    var nextEventMeta: String? = null
+
+    for (i in 0 until items.length()) {
+      val ev = items.optJSONObject(i) ?: continue
+      if (ev.optString("status") == "cancelled") continue
+
+      val startObj = ev.optJSONObject("start") ?: continue
+      val endObj = ev.optJSONObject("end")
+      val startDt = startObj.optString("dateTime", "")
+      if (startDt.isEmpty()) continue // Skip all-day events for timed reminders
+
+      val evStartMs = parseRfc3339Ms(startDt) ?: continue
+      val endDt = endObj?.optString("dateTime", "") ?: ""
+      val evEndMs = if (endDt.isNotEmpty()) parseRfc3339Ms(endDt) else null
+
+      // Ensure event belongs strictly to today (or started earlier and overlaps today).
+      val startsToday = evStartMs in startMs until tomorrowMs
+      val overlapsToday = evStartMs < startMs && evEndMs != null && evEndMs > startMs
+      if (!startsToday && !overlapsToday) continue
+
+      val id = ev.optString("id", evStartMs.toString())
+      val title = ev.optString("summary", "Calendar Event").ifEmpty { "Calendar Event" }
+      val location = ev.optString("location", "").trim()
+
+      val evStatus =
+          when {
+            nowMs < evStartMs -> "UPCOMING"
+            evEndMs != null && nowMs > evEndMs -> "ENDED"
+            else -> "ONGOING"
+          }
+      val timeRange =
+          if (evEndMs != null) "${formatHHmm(evStartMs)}-${formatHHmm(evEndMs)}"
+          else formatHHmm(evStartMs)
+      widgetEvents.put(
+          JSONObject().apply {
+            put("title", title)
+            put("timeRange", timeRange)
+            put("status", evStatus)
+            put("location", location)
+          })
+      if (nextEventTitle == null && (evStatus == "ONGOING" || evStatus == "UPCOMING")) {
+        nextEventTitle = title
+        nextEventMeta = formatHHmm(evStartMs)
+      }
+
+      // 1) Upcoming event within 30 minutes
+      if (evStartMs > nowMs) {
+        val diff = evStartMs - nowMs
+        val upcomingKey = "upcoming_${id}_${evStartMs}"
+        if (diff <= THIRTY_MINUTES_MS) {
+          if (!notified.contains(upcomingKey)) {
+            val minsLeft = max(1L, (diff + 59_999L) / 60_000L)
+            val locSuffix = if (location.isNotEmpty()) " • $location" else ""
+            postNotification(
+                context = context,
+                channelId = CHANNEL_EVENTS,
+                notifId = upcomingKey.hashCode(),
+                title = "Upcoming in $minsLeft min: $title",
+                body = "Starts at ${formatHHmm(evStartMs)}$locSuffix",
+                contentIntent = appLaunchIntent(context),
+            )
+            notified.add(upcomingKey)
+          }
+        } else {
+          val triggerAt = evStartMs - THIRTY_MINUTES_MS
+          if (earliestWake == null || triggerAt < earliestWake) {
+            earliestWake = triggerAt
+          }
+        }
+      }
+
+      // 2) Event ended
+      if (evEndMs != null) {
+        if (nowMs >= evEndMs && evEndMs >= startMs) {
+          val endedKey = "ended_${id}_${evStartMs}"
+          if (!notified.contains(endedKey)) {
+            val recentlyEnded = (nowMs - evEndMs) <= 20L * 60L * 1000L
+            if (calSeeded || recentlyEnded) {
+              postNotification(
+                  context = context,
+                  channelId = CHANNEL_EVENTS,
+                  notifId = endedKey.hashCode(),
+                  title = "Event Ended: $title",
+                  body = "Ended at ${formatHHmm(evEndMs)}",
+                  contentIntent = appLaunchIntent(context),
+              )
+            }
+            notified.add(endedKey)
+          }
+        } else if (evEndMs > nowMs) {
+          if (earliestWake == null || evEndMs < earliestWake) {
+            earliestWake = evEndMs
+          }
+        }
+      }
+    }
+
+    prefs
+        .edit()
+        .putStringSet(KEY_NOTIFIED_EVENTS, notified.toList().takeLast(120).toSet())
+        .putBoolean(KEY_CAL_SEEDED, true)
+        .apply()
+
+    val todayLabel = SimpleDateFormat("EEE, MMM d", Locale.US).format(Date(nowMs)).uppercase(Locale.US)
+    val calJson =
+        JSONObject().apply {
+          put("dateLabel", todayLabel)
+          put("totalCount", widgetEvents.length())
+          put("nextTitle", nextEventTitle ?: if (widgetEvents.length() > 0) widgetEvents.optJSONObject(0)?.optString("title", "Events today") else "No events today")
+          put("nextMeta", "${nextEventMeta ?: todayLabel} • ${widgetEvents.length()} TODAY")
+          put("events", widgetEvents)
+        }
+    RexonWidgets.saveCalendarJson(context, calJson.toString())
+
+    return earliestWake
+  }
+
+  private fun syncGmailMessages(
+      context: Context,
+      token: String,
+      accountEmail: String,
+      nowMs: Long,
+  ) {
+    val startOfToday = Calendar.getInstance().apply {
+      timeInMillis = nowMs
+      set(Calendar.HOUR_OF_DAY, 0)
+      set(Calendar.MINUTE, 0)
+      set(Calendar.SECOND, 0)
+      set(Calendar.MILLISECOND, 0)
+    }
+    val startOfTodayMs = startOfToday.timeInMillis
+    val afterSeconds = startOfTodayMs / 1000L
+
+    val listUrl =
+        "https://www.googleapis.com/gmail/v1/users/me/messages" +
+            "?maxResults=10&q=${URLEncoder.encode("in:inbox after:$afterSeconds", "UTF-8")}"
+
+    val listBody = httpGetJson(listUrl, token) ?: return
+    val listRoot = JSONObject(listBody)
+    val msgs = listRoot.optJSONArray("messages") ?: return
+
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val seen = prefs.getStringSet(KEY_SEEN_MAILS, emptySet())?.toMutableSet() ?: mutableSetOf()
+    val seeded = prefs.getBoolean(KEY_MAIL_SEEDED, false)
+
+    val fetchedIds = mutableListOf<String>()
+    for (i in 0 until msgs.length()) {
+      val id = msgs.optJSONObject(i)?.optString("id", "") ?: ""
+      if (id.isNotEmpty()) fetchedIds.add(id)
+    }
+
+    if (!seeded) {
+      seen.addAll(fetchedIds)
+      prefs
+          .edit()
+          .putStringSet(KEY_SEEN_MAILS, seen.toList().takeLast(120).toSet())
+          .putBoolean(KEY_MAIL_SEEDED, true)
+          .apply()
+      return
+    }
+
+    val newIds = fetchedIds.filter { !seen.contains(it) }
+    for (id in newIds.take(4)) {
+      val detailUrl =
+          "https://www.googleapis.com/gmail/v1/users/me/messages/$id" +
+              "?format=metadata&metadataHeaders=Subject&metadataHeaders=From"
+      val detailBody = httpGetJson(detailUrl, token) ?: continue
+      val data = JSONObject(detailBody)
+      val internalMs = data.optString("internalDate", "").toLongOrNull()
+      if (internalMs != null && internalMs < startOfTodayMs) continue
+
+      val threadId = data.optString("threadId", id).ifEmpty { id }
+      val payload = data.optJSONObject("payload")
+      val headers = payload?.optJSONArray("headers") ?: JSONArray()
+
+      var fromRaw = ""
+      var subject = "(No subject)"
+      for (h in 0 until headers.length()) {
+        val obj = headers.optJSONObject(h) ?: continue
+        when (obj.optString("name").lowercase(Locale.US)) {
+          "from" -> fromRaw = obj.optString("value", "")
+          "subject" -> subject = obj.optString("value", "").ifEmpty { "(No subject)" }
+        }
+      }
+
+      val sender =
+          if (fromRaw.contains("<")) fromRaw.substringBefore("<").replace("\"", "").trim()
+          else fromRaw.trim()
+      val cleanSender = if (sender.isEmpty()) "New Email" else decodeHtmlEntities(sender)
+      val cleanSubject = decodeHtmlEntities(subject)
+
+      val gmailUrl =
+          "https://mail.google.com/mail/?authuser=${URLEncoder.encode(accountEmail, "UTF-8")}#inbox/$threadId"
+      val openIntent =
+          Intent(Intent.ACTION_VIEW, Uri.parse(gmailUrl)).apply {
+            setPackage("com.google.android.gm")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+
+      postNotification(
+          context = context,
+          channelId = CHANNEL_MAIL,
+          notifId = ("mail_$id").hashCode(),
+          title = cleanSender,
+          body = cleanSubject,
+          contentIntent = openIntent,
+          fallbackIntent = appLaunchIntent(context),
+      )
+    }
+
+    seen.addAll(fetchedIds)
+    prefs
+        .edit()
+        .putStringSet(KEY_SEEN_MAILS, seen.toList().takeLast(120).toSet())
+        .putBoolean(KEY_MAIL_SEEDED, true)
+        .apply()
+  }
+
+  private fun syncBlogs(context: Context) {
+    val body = httpGetJson("https://www.rexonspace.in/api/blogs?published=true", null) ?: return
+    val root = JSONObject(body)
+    val data = root.optJSONArray("data") ?: return
+
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val seen = prefs.getStringSet(KEY_SEEN_BLOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
+    val seeded = prefs.getBoolean(KEY_BLOG_SEEDED, false)
+
+    val allKeys = mutableListOf<String>()
+    val newPosts = mutableListOf<Triple<String, String, String>>() // (key, title, meta)
+
+    for (i in 0 until data.length()) {
+      val obj = data.optJSONObject(i) ?: continue
+      val id = obj.optString("id", "").trim()
+      val slug = obj.optString("slug", "").trim()
+      val key = id.ifEmpty { slug }
+      if (key.isEmpty()) continue
+      allKeys.add(key)
+
+      if (seeded && !seen.contains(key)) {
+        val title = decodeHtmlEntities(obj.optString("title", "New Blog Post").trim())
+        val cat = obj.optString("category", "BLOG").trim().uppercase(Locale.US)
+        val readTime = obj.optString("readTime", "").trim().uppercase(Locale.US)
+        val meta = if (readTime.isNotEmpty()) "$cat • $readTime" else cat
+        newPosts.add(Triple(key, title, meta))
+      }
+    }
+
+    if (seeded) {
+      for ((key, title, meta) in newPosts.take(3)) {
+        postNotification(
+            context = context,
+            channelId = CHANNEL_BLOGS,
+            notifId = ("blog_$key").hashCode(),
+            title = "New Blog Published",
+            body = "$title ($meta)",
+            contentIntent = appLaunchIntent(context),
+        )
+      }
+    }
+
+    seen.addAll(allKeys)
+    prefs
+        .edit()
+        .putStringSet(KEY_SEEN_BLOGS, seen.toList().takeLast(150).toSet())
+        .putBoolean(KEY_BLOG_SEEDED, true)
+        .apply()
+  }
+
+  private fun syncHermesCronMessages(context: Context) {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val baseUrl =
+        (prefs.getString(KEY_HERMES_URL, DEFAULT_HERMES_URL) ?: DEFAULT_HERMES_URL).trimEnd('/')
+    val apiKey = prefs.getString(KEY_HERMES_KEY, DEFAULT_HERMES_KEY) ?: DEFAULT_HERMES_KEY
+    if (baseUrl.isEmpty() || apiKey.isEmpty()) return
+
+    // 1. Poll completed cron sessions
+    val sessionsBody = httpGetJson("$baseUrl/api/sessions?source=cron&limit=15", apiKey)
+    if (sessionsBody != null) {
+      val root = JSONObject(sessionsBody)
+      val data = root.optJSONArray("data") ?: JSONArray()
+      val seen =
+          prefs.getStringSet(KEY_SEEN_HERMES_CRONS, emptySet())?.toMutableSet() ?: mutableSetOf()
+      val seeded = prefs.getBoolean(KEY_HERMES_CRON_SEEDED, false)
+      val allIds = mutableListOf<String>()
+
+      for (i in 0 until data.length()) {
+        val obj = data.optJSONObject(i) ?: continue
+        val id = obj.optString("id", "").trim()
+        if (id.isEmpty()) continue
+        allIds.add(id)
+        if (obj.isNull("ended_at")) continue
+
+        if (seeded && !seen.contains(id)) {
+          val title = obj.optString("title", "Cron Run").trim().ifEmpty { "Cron Run" }
+          val preview = obj.optString("preview", "").trim()
+          val msgText = fetchHermesLastReply(baseUrl, apiKey, id) ?: preview.ifEmpty { "Completed" }
+          val clipped = if (msgText.length > 260) "${msgText.take(257)}..." else msgText
+          postHermesNotification(
+              context = context,
+              sessionId = id,
+              title = "Hermes Cron: $title",
+              body = clipped,
+              notifTag = "hermes_cron_$id",
+          )
+        }
+      }
+
+      seen.addAll(allIds)
+      prefs
+          .edit()
+          .putStringSet(KEY_SEEN_HERMES_CRONS, seen.toList().takeLast(150).toSet())
+          .putBoolean(KEY_HERMES_CRON_SEEDED, true)
+          .apply()
+    }
+
+    // 2. Also surface failed scheduled jobs whose last_run_at just updated
+    val jobsBody = httpGetJson("$baseUrl/api/jobs", apiKey)
+    if (jobsBody != null) {
+      val root = JSONObject(jobsBody)
+      val jobs = root.optJSONArray("jobs") ?: JSONArray()
+      val prevRaw = prefs.getString(KEY_HERMES_JOB_RUNS, null)
+      val prevMap =
+          try {
+            if (!prevRaw.isNullOrEmpty()) JSONObject(prevRaw) else JSONObject()
+          } catch (_: Exception) {
+            JSONObject()
+          }
+      val hasBaseline = prevMap.length() > 0
+      val nextMap = JSONObject()
+
+      for (i in 0 until jobs.length()) {
+        val job = jobs.optJSONObject(i) ?: continue
+        val jobId = job.optString("id", "").trim()
+        val lastRun = job.optString("last_run_at", "").trim()
+        if (jobId.isEmpty() || lastRun.isEmpty()) continue
+        nextMap.put(jobId, lastRun)
+
+        val prevRun = prevMap.optString(jobId, "")
+        val lastStatus = job.optString("last_status", "")
+        if (hasBaseline && prevRun.isNotEmpty() && prevRun != lastRun && lastStatus == "error") {
+          val name = job.optString("name", "Cron Job").trim()
+          val err = job.optString("last_error", "Scheduled job failed").trim()
+          postHermesNotification(
+              context = context,
+              sessionId = "",
+              title = "Hermes Cron Failed: $name",
+              body = err.ifEmpty { "Scheduled run returned an error" },
+              notifTag = "hermes_job_err_${jobId}_$lastRun",
+          )
+        }
+      }
+      prefs.edit().putString(KEY_HERMES_JOB_RUNS, nextMap.toString()).apply()
+    }
+  }
+
+  private fun fetchHermesLastReply(baseUrl: String, apiKey: String, sessionId: String): String? {
+    return try {
+      val body = httpGetJson("$baseUrl/api/sessions/$sessionId/messages", apiKey) ?: return null
+      val data = JSONObject(body).optJSONArray("data") ?: return null
+      var lastAssistant: String? = null
+      for (i in 0 until data.length()) {
+        val msg = data.optJSONObject(i) ?: continue
+        if (msg.optString("role") == "assistant") {
+          val content = msg.optString("content", "").trim()
+          if (content.isNotEmpty()) {
+            lastAssistant = content.replace(Regex("\\s+"), " ")
+          }
+        }
+      }
+      lastAssistant
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun httpGetJson(urlString: String, token: String?): String? {
+    val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+      requestMethod = "GET"
+      connectTimeout = 8000
+      readTimeout = 8000
+      if (!token.isNullOrEmpty()) {
+        setRequestProperty("Authorization", "Bearer $token")
+      }
+    }
+    return try {
+      if (conn.responseCode in 200..299) {
+        BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+      } else {
+        null
+      }
+    } finally {
+      conn.disconnect()
+    }
+  }
+
+  private fun canPostNotifications(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    return context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+  }
+
+  private fun ensureChannels(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (nm.getNotificationChannel(CHANNEL_EVENTS) == null) {
+      nm.createNotificationChannel(
+          NotificationChannel(
+                  CHANNEL_EVENTS,
+                  "Calendar Events",
+                  NotificationManager.IMPORTANCE_HIGH,
+              )
+              .apply { description = "Upcoming 30-min reminders and event ended alerts" },
+      )
+    }
+    if (nm.getNotificationChannel(CHANNEL_MAIL) == null) {
+      nm.createNotificationChannel(
+          NotificationChannel(
+                  CHANNEL_MAIL,
+                  "New Emails",
+                  NotificationManager.IMPORTANCE_HIGH,
+              )
+              .apply { description = "Alerts when new inbox messages arrive" },
+      )
+    }
+    if (nm.getNotificationChannel(CHANNEL_BLOGS) == null) {
+      nm.createNotificationChannel(
+          NotificationChannel(
+                  CHANNEL_BLOGS,
+                  "New Blog Posts",
+                  NotificationManager.IMPORTANCE_HIGH,
+              )
+              .apply { description = "Alerts when new articles appear on rexonspace.in/blogs" },
+      )
+    }
+    if (nm.getNotificationChannel(CHANNEL_HERMES) == null) {
+      nm.createNotificationChannel(
+          NotificationChannel(
+                  CHANNEL_HERMES,
+                  "Hermes Agent",
+                  NotificationManager.IMPORTANCE_HIGH,
+              )
+              .apply { description = "Hermes replies and scheduled cron notifications" },
+      )
+    }
+  }
+
+  private fun postNotification(
+      context: Context,
+      channelId: String,
+      notifId: Int,
+      title: String,
+      body: String,
+      contentIntent: Intent?,
+      fallbackIntent: Intent? = null,
+  ) {
+    if (!canPostNotifications(context)) return
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    val resolvedIntent =
+        if (contentIntent != null &&
+            contentIntent.resolveActivity(context.packageManager) != null) {
+          contentIntent
+        } else {
+          fallbackIntent ?: appLaunchIntent(context)
+        }
+
+    val pendingIntent =
+        resolvedIntent?.let {
+          PendingIntent.getActivity(
+              context,
+              notifId,
+              it,
+              PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+          )
+        }
+
+    val builder =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          Notification.Builder(context, channelId)
+        } else {
+          @Suppress("DEPRECATION")
+          Notification.Builder(context)
+        }
+
+    builder
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setStyle(Notification.BigTextStyle().bigText(body))
+        .setAutoCancel(true)
+        .setWhen(System.currentTimeMillis())
+
+    if (pendingIntent != null) {
+      builder.setContentIntent(pendingIntent)
+    }
+
+    nm.notify(notifId, builder.build())
+  }
+
+  private fun appLaunchIntent(context: Context): Intent? {
+    return context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+  }
+
+  private fun scheduleAlarm(context: Context, requestCode: Int, triggerAtMs: Long) {
+    val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val intent =
+        Intent(context, SyncAlarmReceiver::class.java).apply {
+          action = "in.rexonspace.rexon_home.ACTION_SYNC_NOW"
+        }
+    val pi =
+        PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      if (am.canScheduleExactAlarms()) {
+        try {
+          am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+          return
+        } catch (_: SecurityException) {}
+      }
+      am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+    } else {
+      am.setExact(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+    }
+  }
+
+  private fun cancelAlarms(context: Context) {
+    val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    for (req in listOf(REQ_PERIODIC_SYNC, REQ_EVENT_WAKE)) {
+      val intent =
+          Intent(context, SyncAlarmReceiver::class.java).apply {
+            action = "in.rexonspace.rexon_home.ACTION_SYNC_NOW"
+          }
+      val pi =
+          PendingIntent.getBroadcast(
+              context,
+              req,
+              intent,
+              PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+          )
+      if (pi != null) {
+        am.cancel(pi)
+        pi.cancel()
+      }
+    }
+  }
+
+  private fun toRfc3339Local(ms: Long): String {
+    val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
+    return fmt.format(Date(ms))
+  }
+
+  private fun parseRfc3339Ms(value: String): Long? {
+    val normalized = if (value.endsWith("Z")) "${value.dropLast(1)}+00:00" else value
+    val patterns =
+        listOf(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "yyyy-MM-dd'T'HH:mm:ss",
+        )
+    for (pattern in patterns) {
+      try {
+        val fmt = SimpleDateFormat(pattern, Locale.US).apply {
+          timeZone = TimeZone.getDefault()
+        }
+        val d = fmt.parse(normalized)
+        if (d != null) return d.time
+      } catch (_: Exception) {}
+    }
+    return null
+  }
+
+  private fun formatHHmm(ms: Long): String {
+    return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
+  }
+
+  private fun decodeHtmlEntities(input: String): String {
+    if (!input.contains("&")) return input
+    var out =
+        input
+            .replace("&#39;", "'")
+            .replace("&#x27;", "'")
+            .replace("&apos;", "'")
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&nbsp;", " ")
+    out =
+        Regex("&#(\\d+);").replace(out) { m ->
+          val code = m.groupValues[1].toIntOrNull()
+          if (code != null) code.toChar().toString() else m.value
+        }
+    return out
+  }
+}
+

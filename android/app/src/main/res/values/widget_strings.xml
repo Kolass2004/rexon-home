@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_weather_name">Rexon Weather</string>
+    <string name="widget_weather_desc">Current weather and hourly forecast for your location (resizable).</string>
+    <string name="widget_status_name">Rexon Status</string>
+    <string name="widget_status_desc">Live server health, CPU, RAM, disk, and service monitors (resizable).</string>
+    <string name="widget_hermes_name">Rexon Hermes</string>
+    <string name="widget_hermes_desc">Quick chat launch, latest Hermes reply, and cron updates (resizable).</string>
+    <string name="widget_calendar_name">Rexon Calendar</string>
+    <string name="widget_calendar_desc">Today\'s upcoming, ongoing, and completed events (resizable).</string>
+</resources>
+

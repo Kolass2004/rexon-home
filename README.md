@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/images/nature.png" alt="Rexon Home Icon" width="72" />
+<img src="Gemini_Generated_Image_nesw4mnesw4mnesw.png" alt="Rexon Home Icon" width="88" />
 
 # Rexon Home
 

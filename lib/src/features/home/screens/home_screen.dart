@@ -96,7 +96,7 @@ class HomeScreen extends ConsumerWidget {
       case EventLifecycle.upcoming:
         return (label: 'Upcoming', color: rx.warning);
       case EventLifecycle.ended:
-        return (label: 'Ended', color: rx.textMuted);
+        return (label: 'Ended', color: rx.textSecondary);
       case EventLifecycle.allDay:
         return (label: 'All day', color: rx.info);
     }
@@ -830,6 +830,14 @@ class _WeatherBriefCard extends StatelessWidget {
     final isDark = context.isDark;
     final w = home.weather;
 
+    final glassFill = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : rx.surface.withValues(alpha: 0.72);
+    final glassBorder = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : rx.border.withValues(alpha: 0.7);
+    final forecastAccent = isDark ? const Color(0xFF70A8FF) : rx.accent;
+
     return OneUiCard(
       radius: 28,
       onTap: onOpenForecast,
@@ -851,17 +859,15 @@ class _WeatherBriefCard extends StatelessWidget {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
                   decoration: BoxDecoration(
-                    color: rx.surface.withValues(alpha: isDark ? 0.55 : 0.72),
+                    color: glassFill,
                     borderRadius: BorderRadius.circular(999),
-                    border: Border.all(
-                      color: rx.border.withValues(alpha: 0.7),
-                    ),
+                    border: Border.all(color: glassBorder),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(Icons.location_on_rounded,
-                          size: 14, color: rx.accent),
+                          size: 14, color: forecastAccent),
                       const SizedBox(width: 5),
                       Text(
                         w?.city.split(',').first ?? home.city,
@@ -882,7 +888,7 @@ class _WeatherBriefCard extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
-                  color: rx.surface.withValues(alpha: isDark ? 0.55 : 0.72),
+                  color: glassFill,
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Row(
@@ -893,12 +899,12 @@ class _WeatherBriefCard extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,
-                        color: rx.accent,
+                        color: forecastAccent,
                       ),
                     ),
                     const SizedBox(width: 2),
                     Icon(Icons.chevron_right_rounded,
-                        size: 16, color: rx.accent),
+                        size: 16, color: forecastAccent),
                   ],
                 ),
               ),
@@ -950,7 +956,7 @@ class _WeatherBriefCard extends StatelessWidget {
                 width: 66,
                 height: 66,
                 decoration: BoxDecoration(
-                  color: rx.surface.withValues(alpha: isDark ? 0.52 : 0.78),
+                  color: glassFill,
                   borderRadius: BorderRadius.circular(22),
                 ),
                 child: Icon(icon, size: 36, color: iconColor),
@@ -1014,7 +1020,9 @@ class _WeatherGlassStat extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
       decoration: BoxDecoration(
-        color: rx.surface.withValues(alpha: isDark ? 0.56 : 0.76),
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : rx.surface.withValues(alpha: 0.76),
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
@@ -1077,7 +1085,7 @@ class _DayKpiStrip extends StatelessWidget {
     final Color eventColor;
     if (!isSignedIn) {
       eventStatus = 'Not linked';
-      eventColor = rx.textMuted;
+      eventColor = rx.textSecondary;
     } else if (ongoingCount > 0) {
       eventStatus = '$ongoingCount live now';
       eventColor = rx.success;
@@ -1086,20 +1094,20 @@ class _DayKpiStrip extends StatelessWidget {
       eventColor = rx.warning;
     } else {
       eventStatus = eventCount > 0 ? 'Completed' : 'Clear day';
-      eventColor = rx.textMuted;
+      eventColor = rx.textSecondary;
     }
 
     final String mailStatus;
     final Color mailColor;
     if (!isSignedIn) {
       mailStatus = 'Not linked';
-      mailColor = rx.textMuted;
+      mailColor = rx.textSecondary;
     } else if (unreadCount > 0) {
       mailStatus = '$unreadCount unread';
       mailColor = rx.accent;
     } else {
       mailStatus = mailCount > 0 ? 'All read' : 'No mail';
-      mailColor = rx.textMuted;
+      mailColor = rx.textSecondary;
     }
 
     return Row(

@@ -64,23 +64,23 @@ class RexonColors extends ThemeExtension<RexonColors> {
   );
 
   static const dark = RexonColors(
-    bg: Color(0xFF010101),
-    surface: Color(0xFF17191F),
-    card: Color(0xFF222630),
-    border: Color(0xFF2C313D),
-    textPrimary: Color(0xFFF4F6FA),
-    textSecondary: Color(0xFFA2ACBC),
-    textMuted: Color(0xFF6E7787),
-    accent: Color(0xFF4C8DF6),
+    bg: Color(0xFF000000),
+    surface: Color(0xFF17171B),
+    card: Color(0xFF232329),
+    border: Color(0xFF2E2E36),
+    textPrimary: Color(0xFFFAFAFC),
+    textSecondary: Color(0xFFB3B8C4),
+    textMuted: Color(0xFF818896),
+    accent: Color(0xFF2B76F6),
     onAccent: Color(0xFFFFFFFF),
-    accentSoft: Color(0xFF1B2B47),
-    briefStart: Color(0xFF182442),
-    briefMid: Color(0xFF231B3B),
-    briefEnd: Color(0xFF17191F),
-    shadow: Color(0x33000000),
-    success: Color(0xFF22C55E),
-    warning: Color(0xFFF59E0B),
-    danger: Color(0xFFEF4444),
+    accentSoft: Color(0xFF182948),
+    briefStart: Color(0xFF122344),
+    briefMid: Color(0xFF17223D),
+    briefEnd: Color(0xFF17171B),
+    shadow: Color(0x40000000),
+    success: Color(0xFF34D399),
+    warning: Color(0xFFFBBF24),
+    danger: Color(0xFFF87171),
     info: Color(0xFF38BDF8),
   );
 
@@ -190,7 +190,12 @@ class OneUiCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(radius),
       border: border != null
           ? Border.fromBorderSide(border!)
-          : (dark ? Border.all(color: rx.border, width: 0.8) : null),
+          : (dark
+              ? Border.all(
+                  color: Colors.white.withValues(alpha: 0.06),
+                  width: 0.7,
+                )
+              : null),
       boxShadow: dark
           ? null
           : [
@@ -337,14 +342,24 @@ class AppTheme {
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(cardRadius),
-          side: isDark ? BorderSide(color: rx.border, width: 0.8) : BorderSide.none,
+          side: isDark
+              ? BorderSide(
+                  color: Colors.white.withValues(alpha: 0.06),
+                  width: 0.7,
+                )
+              : BorderSide.none,
         ),
       ),
       dialogTheme: DialogThemeData(
         backgroundColor: rx.surface,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(26),
-          side: isDark ? BorderSide(color: rx.border, width: 1) : BorderSide.none,
+          side: isDark
+              ? BorderSide(
+                  color: Colors.white.withValues(alpha: 0.09),
+                  width: 0.8,
+                )
+              : BorderSide.none,
         ),
         titleTextStyle: TextStyle(
           fontFamily: headerFont,
@@ -466,12 +481,13 @@ class AppTheme {
           borderRadius: BorderRadius.circular(999),
         ),
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          final activeColor = isDark ? const Color(0xFF6BA6FF) : rx.accent;
           if (states.contains(WidgetState.selected)) {
             return TextStyle(
               fontFamily: bodyFont,
               fontSize: 11,
               fontWeight: FontWeight.w700,
-              color: rx.accent,
+              color: activeColor,
             );
           }
           return TextStyle(
@@ -482,8 +498,9 @@ class AppTheme {
           );
         }),
         iconTheme: WidgetStateProperty.resolveWith((states) {
+          final activeColor = isDark ? const Color(0xFF6BA6FF) : rx.accent;
           if (states.contains(WidgetState.selected)) {
-            return IconThemeData(color: rx.accent, size: 22);
+            return IconThemeData(color: activeColor, size: 22);
           }
           return IconThemeData(color: rx.textMuted, size: 21);
         }),

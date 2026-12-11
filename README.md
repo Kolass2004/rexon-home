@@ -50,17 +50,22 @@ It consolidates multiple standalone services into five clean tabs:
       <sub>Calendar lifecycle pill, organizer & quick link</sub>
     </td>
     <td align="center" width="33%">
-      <img src="demo/Screenshot_2026-12-11-22-34-35-595_in.rexonspace.rexon_home.jpg" width="240" alt="Blogs Feed" /><br />
-      <strong>Blogs Feed</strong><br />
-      <sub>Searchable feed, topic chips & cached covers</sub>
+      <img src="demo/hermes_chat.jpg" width="240" alt="Hermes AI Chat Screen" /><br />
+      <strong>Hermes AI Chat</strong><br />
+      <sub>Streaming assistant, voice/files & starter prompts</sub>
     </td>
   </tr>
 </table>
 
-### Server Care & Storage Hub
+### Feed, Server Care & Files Hub
 
 <table>
   <tr>
+    <td align="center" width="33%">
+      <img src="demo/Screenshot_2026-12-11-22-34-35-595_in.rexonspace.rexon_home.jpg" width="240" alt="Blogs Feed" /><br />
+      <strong>Blogs Feed</strong><br />
+      <sub>Searchable feed, topic chips & cached covers</sub>
+    </td>
     <td align="center" width="33%">
       <img src="demo/Screenshot_2026-12-11-22-34-39-769_in.rexonspace.rexon_home.jpg" width="240" alt="Server Care Status Screen" /><br />
       <strong>Server Care (Status)</strong><br />
@@ -71,18 +76,18 @@ It consolidates multiple standalone services into five clean tabs:
       <strong>Files Hub</strong><br />
       <sub>Cloud summary, SFTP quick status & recent files</sub>
     </td>
+  </tr>
+</table>
+
+### Cloud, SFTP & Settings
+
+<table>
+  <tr>
     <td align="center" width="33%">
       <img src="demo/Screenshot_2026-12-11-22-34-49-907_in.rexonspace.rexon_home.jpg" width="240" alt="Rexon Cloud R2 Browser" /><br />
       <strong>Rexon Cloud (R2)</strong><br />
       <sub>Quota bar, visibility filters & instant share</sub>
     </td>
-  </tr>
-</table>
-
-### SFTP & Settings
-
-<table>
-  <tr>
     <td align="center" width="33%">
       <img src="demo/Screenshot_2026-12-11-22-35-06-274_in.rexonspace.rexon_home.jpg" width="240" alt="SFTP Saved and Discovered Hosts" /><br />
       <strong>SFTP Connections</strong><br />
@@ -92,11 +97,6 @@ It consolidates multiple standalone services into five clean tabs:
       <img src="demo/Screenshot_2026-12-11-22-35-14-561_in.rexonspace.rexon_home.jpg" width="240" alt="Settings Appearance and Sync" /><br />
       <strong>Settings — Theme & Sync</strong><br />
       <sub>System/Light/Dark switcher, Google & Firebase sync</sub>
-    </td>
-    <td align="center" width="33%">
-      <img src="demo/Screenshot_2026-12-11-22-35-28-737_in.rexonspace.rexon_home.jpg" width="240" alt="Settings Polling, Cloud and Permissions" /><br />
-      <strong>Settings — Polling & Access</strong><br />
-      <sub>Polling rate, R2 session & permission status</sub>
     </td>
   </tr>
 </table>

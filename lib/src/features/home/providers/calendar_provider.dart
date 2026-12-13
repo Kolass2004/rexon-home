@@ -8,7 +8,7 @@ import 'package:rexon_home/src/features/home/models/home_models.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
 import 'package:rexon_home/src/features/home/providers/home_provider.dart';
 
-enum CalendarViewMode { daily, weekly, monthly }
+enum CalendarViewMode { year, month, week, day }
 
 class CalendarState {
   final CalendarViewMode viewMode;
@@ -22,7 +22,7 @@ class CalendarState {
   final DateTime? loadedEnd;
 
   const CalendarState({
-    this.viewMode = CalendarViewMode.monthly,
+    this.viewMode = CalendarViewMode.month,
     required this.selectedDate,
     required this.focusedMonth,
     this.events = const [],
@@ -168,11 +168,11 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
 
   Future<void> stepPeriod(int delta) async {
     switch (state.viewMode) {
-      case CalendarViewMode.daily:
+      case CalendarViewMode.day:
         await selectDate(state.selectedDate.add(Duration(days: delta)));
-      case CalendarViewMode.weekly:
+      case CalendarViewMode.week:
         await selectDate(state.selectedDate.add(Duration(days: delta * 7)));
-      case CalendarViewMode.monthly:
+      case CalendarViewMode.month:
         final nextMonth = DateTime(
           state.focusedMonth.year,
           state.focusedMonth.month + delta,
@@ -186,6 +186,19 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
           selectedDate: nextSelected,
         );
         await ensureRangeLoaded(nextMonth);
+      case CalendarViewMode.year:
+        final nextMonth = DateTime(
+          state.focusedMonth.year + delta,
+          state.focusedMonth.month,
+          1,
+        );
+        final lastDay = DateTime(nextMonth.year, nextMonth.month + 1, 0).day;
+        final clampedDay = state.selectedDate.day.clamp(1, lastDay);
+        final nextSelected = DateTime(nextMonth.year, nextMonth.month, clampedDay);
+        state = state.copyWith(
+          focusedMonth: nextMonth,
+          selectedDate: nextSelected,
+        );
     }
   }
 

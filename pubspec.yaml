@@ -76,6 +76,7 @@ flutter:
     - assets/images/hermes_logo_white.png
     - assets/images/hermes_logo_black.png
     - assets/images/nature.png
+    - assets/images/calendar_day_hero.jpg
 
   fonts:
     - family: JetBrainsMono

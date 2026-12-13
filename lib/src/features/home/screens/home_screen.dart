@@ -92,7 +92,7 @@ class HomeScreen extends ConsumerWidget {
 
   void _openCalendar(
     BuildContext context, {
-    CalendarViewMode initialView = CalendarViewMode.monthly,
+    CalendarViewMode initialView = CalendarViewMode.month,
   }) {
     Navigator.of(context).push(
       MaterialPageRoute(

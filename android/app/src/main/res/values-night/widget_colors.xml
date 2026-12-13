@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- One UI Dark surface hierarchy matching RexonColors.dark -->
+    <color name="w_surface">#17171B</color>
+    <color name="w_card">#232329</color>
+    <color name="w_card_elevated">#2A2B33</color>
+    <color name="w_border">#2E2E36</color>
+
+    <!-- Now Brief dark gradient -->
+    <color name="w_brief_start">#122344</color>
+    <color name="w_brief_mid">#17223D</color>
+    <color name="w_brief_end">#17171B</color>
+
+    <!-- Typography -->
+    <color name="w_text_primary">#FAFAFC</color>
+    <color name="w_text_secondary">#B3B8C4</color>
+    <color name="w_text_muted">#818896</color>
+
+    <!-- Accents & controls -->
+    <color name="w_accent">#2B76F6</color>
+    <color name="w_accent_soft">#182948</color>
+    <color name="w_on_accent">#FFFFFF</color>
+    <color name="w_pill_neutral">#282A33</color>
+    <color name="w_refresh_bg">#23252E</color>
+    <color name="w_progress_track">#2E313D</color>
+    <color name="w_cloud_tint">#CBD5E1</color>
+
+    <!-- Semantic badges -->
+    <color name="w_badge_green_bg">#143525</color>
+    <color name="w_badge_green_fg">#34D399</color>
+    <color name="w_badge_amber_bg">#362812</color>
+    <color name="w_badge_amber_fg">#FBBF24</color>
+    <color name="w_badge_red_bg">#3B181A</color>
+    <color name="w_badge_red_fg">#F87171</color>
+    <color name="w_badge_neutral_bg">#282A33</color>
+    <color name="w_badge_neutral_fg">#9CA3AF</color>
+</resources>
+

@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.util.SizeF
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -547,31 +548,42 @@ object RexonWidgets {
           else -> "${String.format(Locale.US, "%.1f", uv)} Ext"
         }
     val uvShort = if (tempVal.isNaN()) "--" else String.format(Locale.US, "%.1f", uv)
-    val uvColor =
+    val uvColorRes =
         when {
-          tempVal.isNaN() -> Color.parseColor("#A1A1AA")
-          uv < 3 -> Color.parseColor("#22C55E")
-          uv < 8 -> Color.parseColor("#F59E0B")
-          else -> Color.parseColor("#EF4444")
+          tempVal.isNaN() -> R.color.w_text_muted
+          uv < 3 -> R.color.w_badge_green_fg
+          uv < 8 -> R.color.w_badge_amber_fg
+          else -> R.color.w_badge_red_fg
+        }
+    val uvBadgeBg =
+        when {
+          tempVal.isNaN() -> R.drawable.widget_pill_neutral
+          uv < 3 -> R.drawable.widget_badge_green
+          uv < 8 -> R.drawable.widget_badge_amber
+          else -> R.drawable.widget_badge_red
         }
 
     rv.setTextViewText(R.id.w_temp, tempStr)
     rv.setTextViewText(R.id.w_cond, if (size == WidgetSize.COMPACT) "$cond • UV $uvShort" else cond)
     rv.setTextViewText(
         R.id.w_city,
-        if (size == WidgetSize.MEDIUM && !tempVal.isNaN()) "$city • $hum% RH • ${wind.roundToInt()}km/h"
+        if (size == WidgetSize.MEDIUM && !tempVal.isNaN()) "$city • $hum% RH • ${wind.roundToInt()} km/h"
         else city,
     )
     rv.setImageViewResource(R.id.w_icon, weatherIconRes(code, isDay))
     if (size == WidgetSize.MEDIUM || size == WidgetSize.LARGE) {
       rv.setTextViewText(R.id.w_uv_badge, "UV $uvShort")
-      rv.setTextColor(R.id.w_uv_badge, uvColor)
+      rv.setInt(R.id.w_uv_badge, "setBackgroundResource", uvBadgeBg)
+      setThemeTextColor(rv, R.id.w_uv_badge, context, uvColorRes)
     }
 
     rv.setTextViewText(
         R.id.w_metrics,
-        if (tempVal.isNaN()) "TAP TO LOAD FORECAST"
-        else "HUM $hum%  •  WIND ${wind.roundToInt()} km/h  •  UV $uvLabel",
+        when {
+          tempVal.isNaN() -> "Tap to load forecast"
+          size == WidgetSize.SQUARE -> "$hum% RH • ${wind.roundToInt()} km/h • UV $uvShort"
+          else -> "Humidity $hum%  •  Wind ${wind.roundToInt()} km/h  •  UV $uvLabel"
+        },
     )
 
     val hourly = data?.optJSONArray("hourly") ?: JSONArray()
@@ -613,8 +625,8 @@ object RexonWidgets {
     val updated = data?.optString("updatedAt", "") ?: ""
     rv.setTextViewText(
         R.id.w_footer,
-        if (updated.isNotEmpty()) "UPDATED $updated • TAP FOR 48H CURVE"
-        else "TAP FOR 48H HOURLY CURVE",
+        if (updated.isNotEmpty()) "Updated $updated • Tap for 48h forecast"
+        else "Tap for 48h hourly forecast",
     )
 
     rv.setOnClickPendingIntent(
@@ -647,7 +659,7 @@ object RexonWidgets {
     val temp = data?.optString("cpuTemp", "--") ?: "--"
     val updated = data?.optString("updatedAt", "") ?: ""
 
-    val countBadge = if (total > 0) "$avail/$total UP" else (if (online) "ONLINE" else "DOWN")
+    val countBadge = if (total > 0) "$avail/$total up" else (if (online) "Online" else "Offline")
     val dotRes =
         when {
           data == null -> R.drawable.widget_dot_amber
@@ -662,12 +674,12 @@ object RexonWidgets {
           total > 0 && avail < total -> R.drawable.widget_badge_amber
           else -> R.drawable.widget_badge_green
         }
-    val badgeColor =
+    val badgeColorRes =
         when {
-          data == null -> Color.parseColor("#F59E0B")
-          !online || (total > 0 && avail == 0) -> Color.parseColor("#EF4444")
-          total > 0 && avail < total -> Color.parseColor("#F59E0B")
-          else -> Color.parseColor("#22C55E")
+          data == null -> R.color.w_badge_amber_fg
+          !online || (total > 0 && avail == 0) -> R.color.w_badge_red_fg
+          total > 0 && avail < total -> R.color.w_badge_amber_fg
+          else -> R.color.w_badge_green_fg
         }
 
     rv.setImageViewResource(R.id.s_dot, dotRes)
@@ -682,12 +694,12 @@ object RexonWidgets {
         R.id.s_subline,
         when (size) {
           WidgetSize.LARGE -> if (updated.isNotEmpty()) "Updated $updated" else "Tap for live telemetry"
-          WidgetSize.MEDIUM -> if (updated.isNotEmpty()) "Sync $updated" else "Live telemetry"
+          WidgetSize.MEDIUM -> if (updated.isNotEmpty()) "Updated $updated" else "Live telemetry"
           else -> "CPU $cpu • RAM $ram • $temp"
         },
     )
     rv.setTextViewText(R.id.s_badge, countBadge)
-    rv.setTextColor(R.id.s_badge, badgeColor)
+    setThemeTextColor(rv, R.id.s_badge, context, badgeColorRes)
     if (size == WidgetSize.MEDIUM || size == WidgetSize.LARGE) {
       rv.setInt(R.id.s_badge, "setBackgroundResource", badgeBg)
     }
@@ -698,14 +710,14 @@ object RexonWidgets {
     rv.setTextViewText(R.id.s_temp, temp)
 
     val tempVal = parseNumeric(temp)
-    val tempColor =
+    val tempColorRes =
         when {
-          tempVal == null -> Color.parseColor("#A1A1AA")
-          tempVal >= 75.0 -> Color.parseColor("#EF4444")
-          tempVal >= 60.0 -> Color.parseColor("#F59E0B")
-          else -> Color.parseColor("#22C55E")
+          tempVal == null -> R.color.w_text_muted
+          tempVal >= 75.0 -> R.color.w_badge_red_fg
+          tempVal >= 60.0 -> R.color.w_badge_amber_fg
+          else -> R.color.w_badge_green_fg
         }
-    rv.setTextColor(R.id.s_temp, tempColor)
+    setThemeTextColor(rv, R.id.s_temp, context, tempColorRes)
 
     if (size == WidgetSize.MEDIUM || size == WidgetSize.LARGE) {
       rv.setProgressBar(R.id.s_cpu_bar, 100, parsePercentInt(cpu), false)
@@ -714,21 +726,34 @@ object RexonWidgets {
     }
 
     val services = data?.optJSONArray("services") ?: JSONArray()
+    val svcRowIds = listOf(R.id.s_svc_row_0, R.id.s_svc_row_1, R.id.s_svc_row_2, R.id.s_svc_row_3)
+    val svcDotIds = listOf(R.id.s_svc_dot_0, R.id.s_svc_dot_1, R.id.s_svc_dot_2, R.id.s_svc_dot_3)
     val svcIds = listOf(R.id.s_svc_0, R.id.s_svc_1, R.id.s_svc_2, R.id.s_svc_3)
+    val svcStateIds = listOf(R.id.s_svc_state_0, R.id.s_svc_state_1, R.id.s_svc_state_2, R.id.s_svc_state_3)
     for (i in svcIds.indices) {
       val s = services.optJSONObject(i)
       if (s != null) {
         val ok = s.optBoolean("ok", false)
-        val tag = if (ok) "[UP]" else "[DOWN]"
-        rv.setViewVisibility(svcIds[i], View.VISIBLE)
-        rv.setTextViewText(svcIds[i], "$tag ${s.optString("name", "")}")
-        rv.setTextColor(
-            svcIds[i],
-            if (ok) Color.parseColor("#D4D4D8") else Color.parseColor("#EF4444"),
+        rv.setViewVisibility(svcRowIds[i], View.VISIBLE)
+        rv.setImageViewResource(
+            svcDotIds[i],
+            if (ok) R.drawable.widget_dot_green else R.drawable.widget_dot_red,
+        )
+        rv.setTextViewText(svcIds[i], s.optString("name", ""))
+        rv.setTextViewText(svcStateIds[i], if (ok) "Online" else "Down")
+        setThemeTextColor(
+            rv,
+            svcStateIds[i],
+            context,
+            if (ok) R.color.w_badge_green_fg else R.color.w_badge_red_fg,
         )
       } else {
-        rv.setViewVisibility(svcIds[i], if (i == 0) View.VISIBLE else View.GONE)
-        if (i == 0) rv.setTextViewText(svcIds[0], "• No telemetry cached yet")
+        rv.setViewVisibility(svcRowIds[i], if (i == 0) View.VISIBLE else View.GONE)
+        if (i == 0) {
+          rv.setImageViewResource(svcDotIds[0], R.drawable.widget_dot_amber)
+          rv.setTextViewText(svcIds[0], "No telemetry cached yet")
+          rv.setTextViewText(svcStateIds[0], "")
+        }
       }
     }
 
@@ -759,7 +784,7 @@ object RexonWidgets {
         data?.optString("latestPreview", "Text, voice, image & files supported")
             ?: "Text, voice, image & files supported"
 
-    rv.setTextViewText(R.id.h_subtitle, if (size == WidgetSize.COMPACT) model else "$model • ready")
+    rv.setTextViewText(R.id.h_subtitle, if (size == WidgetSize.COMPACT) model else "$model • Ready")
     rv.setTextViewText(R.id.h_latest_title, latestTitle)
     rv.setTextViewText(R.id.h_latest_preview, latestPreview)
 
@@ -772,7 +797,7 @@ object RexonWidgets {
       if (s != null) {
         val sid = s.optString("id", "")
         val isCron = s.optBoolean("isCron", false)
-        val prefix = if (isCron) "[CRON] " else ""
+        val prefix = if (isCron) "Cron • " else ""
         rv.setViewVisibility(rowBoxIds[i], View.VISIBLE)
         rv.setTextViewText(rowTitleIds[i], "$prefix${s.optString("title", "Session")}")
         val preview = s.optString("preview", "")
@@ -842,13 +867,14 @@ object RexonWidgets {
           WidgetSize.LARGE -> R.layout.widget_calendar_large
         }
     val rv = RemoteViews(context.packageName, layoutId)
-    val todayLabel = SimpleDateFormat("EEE, MMM d", Locale.US).format(Date()).uppercase(Locale.US)
+    val todayLabel = SimpleDateFormat("EEE, MMM d", Locale.US).format(Date())
     val events = data?.optJSONArray("events") ?: JSONArray()
     val total = data?.optInt("totalCount", events.length()) ?: events.length()
+    val countSuffix = if (total == 1) "event" else "events"
     val nextTitle = data?.optString("nextTitle", "No events today") ?: "No events today"
     val nextMeta =
-        data?.optString("nextMeta", "$todayLabel • $total EVENTS")
-            ?: "$todayLabel • $total EVENTS"
+        data?.optString("nextMeta", "$todayLabel • $total $countSuffix")
+            ?: "$todayLabel • $total $countSuffix"
 
     rv.setTextViewText(
         R.id.c_date,
@@ -856,13 +882,13 @@ object RexonWidgets {
     )
     rv.setTextViewText(
         R.id.c_count,
-        if (size == WidgetSize.SQUARE) "$total" else "$total EVENTS",
+        if (size == WidgetSize.SQUARE) "$total" else "$total $countSuffix",
     )
     rv.setTextViewText(R.id.c_next_title, nextTitle)
     rv.setTextViewText(R.id.c_next_meta, nextMeta)
     rv.setTextViewText(
         R.id.c_footer,
-        if (total == 0) "FREE DAY • TAP FOR HOME" else "$total TODAY • TAP TO VIEW",
+        if (total == 0) "Free day • Tap for Brief" else "$total today • Tap to view",
     )
 
     val rowIds = listOf(R.id.c_row_0, R.id.c_row_1, R.id.c_row_2, R.id.c_row_3)
@@ -874,24 +900,39 @@ object RexonWidgets {
     for (i in 0 until maxRows) {
       val ev = events.optJSONObject(i)
       if (ev != null) {
-        val status = ev.optString("status", "UPCOMING")
-        val statusColor =
-            when (status) {
-              "ONGOING" -> Color.parseColor("#22C55E")
-              "UPCOMING" -> Color.parseColor("#F59E0B")
-              else -> Color.parseColor("#71717A")
+        val rawStatus = ev.optString("status", "UPCOMING").uppercase(Locale.US)
+        val prettyStatus =
+            when (rawStatus) {
+              "ONGOING" -> "Ongoing"
+              "UPCOMING" -> "Upcoming"
+              "ALL DAY" -> "All day"
+              else -> "Ended"
+            }
+        val statusColorRes =
+            when (rawStatus) {
+              "ONGOING" -> R.color.w_badge_green_fg
+              "UPCOMING" -> R.color.w_badge_amber_fg
+              else -> R.color.w_badge_neutral_fg
+            }
+        val statusBg =
+            when (rawStatus) {
+              "ONGOING" -> R.drawable.widget_badge_green
+              "UPCOMING" -> R.drawable.widget_badge_amber
+              else -> R.drawable.widget_badge_neutral
             }
         rv.setViewVisibility(rowIds[i], View.VISIBLE)
         rv.setTextViewText(titleIds[i], ev.optString("title", "(Untitled)"))
         rv.setTextViewText(timeIds[i], ev.optString("timeRange", ""))
-        rv.setTextViewText(badgeIds[i], status)
-        rv.setTextColor(badgeIds[i], statusColor)
+        rv.setViewVisibility(badgeIds[i], View.VISIBLE)
+        rv.setTextViewText(badgeIds[i], prettyStatus)
+        rv.setInt(badgeIds[i], "setBackgroundResource", statusBg)
+        setThemeTextColor(rv, badgeIds[i], context, statusColorRes)
       } else {
         rv.setViewVisibility(rowIds[i], if (i == 0) View.VISIBLE else View.GONE)
         if (i == 0) {
           rv.setTextViewText(titleIds[0], "No scheduled events today")
           rv.setTextViewText(timeIds[0], todayLabel)
-          rv.setTextViewText(badgeIds[0], "")
+          rv.setViewVisibility(badgeIds[0], View.GONE)
         }
       }
     }
@@ -953,8 +994,8 @@ object RexonWidgets {
                   8f,
                   0f,
                   h.toFloat(),
-                  Color.argb(46, 245, 158, 11),
-                  Color.argb(0, 245, 158, 11),
+                  Color.argb(56, 27, 110, 243),
+                  Color.argb(0, 27, 110, 243),
                   Shader.TileMode.CLAMP,
               )
         }
@@ -962,22 +1003,38 @@ object RexonWidgets {
 
     val strokePaint =
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
-          color = Color.parseColor("#F59E0B")
+          color = Color.parseColor("#1B6EF3")
           style = Paint.Style.STROKE
-          strokeWidth = 4f
+          strokeWidth = 4.5f
           strokeCap = Paint.Cap.ROUND
         }
     canvas.drawPath(curvePath, strokePaint)
 
-    // White dot on "Now"
-    canvas.drawCircle(pts.first().first, pts.first().second, 8f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = Color.argb(90, 245, 158, 11)
+    // Highlighted dot on "Now"
+    canvas.drawCircle(pts.first().first, pts.first().second, 9f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.argb(80, 27, 110, 243)
     })
-    canvas.drawCircle(pts.first().first, pts.first().second, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    canvas.drawCircle(pts.first().first, pts.first().second, 5.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = Color.parseColor("#1B6EF3")
+    })
+    canvas.drawCircle(pts.first().first, pts.first().second, 2.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
       color = Color.WHITE
     })
 
     return bmp
+  }
+
+  private fun setThemeTextColor(
+      rv: RemoteViews,
+      viewId: Int,
+      context: Context,
+      colorResId: Int,
+  ) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      rv.setColor(viewId, "setTextColor", colorResId)
+    } else {
+      rv.setTextColor(viewId, ContextCompat.getColor(context, colorResId))
+    }
   }
 
   private fun launchRouteIntent(

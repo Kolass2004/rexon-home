@@ -6,9 +6,12 @@ import 'package:rexon_home/src/core/providers/settings_provider.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/features/hermes/screens/hermes_chat_screen.dart';
 import 'package:rexon_home/src/features/home/models/home_models.dart';
+import 'package:rexon_home/src/features/home/providers/calendar_provider.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
 import 'package:rexon_home/src/features/home/providers/home_provider.dart';
+import 'package:rexon_home/src/features/home/screens/calendar_screen.dart';
 import 'package:rexon_home/src/features/home/screens/weather_forecast_screen.dart';
+import 'package:rexon_home/src/features/home/widgets/calendar_event_widgets.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class HomeScreen extends ConsumerWidget {
@@ -87,152 +90,23 @@ class HomeScreen extends ConsumerWidget {
     }
   }
 
-  ({String label, Color color}) _eventBadgeStyle(
-      BuildContext context, CalendarEventItem ev, DateTime now) {
-    final rx = context.rx;
-    switch (ev.lifecycleAt(now)) {
-      case EventLifecycle.ongoing:
-        return (label: 'Ongoing', color: rx.success);
-      case EventLifecycle.upcoming:
-        return (label: 'Upcoming', color: rx.warning);
-      case EventLifecycle.ended:
-        return (label: 'Ended', color: rx.textSecondary);
-      case EventLifecycle.allDay:
-        return (label: 'All day', color: rx.info);
-    }
-  }
-
-  String _formatEventRange(CalendarEventItem ev) {
-    if (ev.isAllDay) return 'All day';
-    final s = ev.start;
-    final e = ev.end;
-    if (s == null) return '';
-    if (e == null) return DateFormat('HH:mm').format(s);
-    return '${DateFormat('HH:mm').format(s)} – ${DateFormat('HH:mm').format(e)}';
-  }
-
-  void _showEventDetail(BuildContext context, CalendarEventItem ev) {
-    final badge = _eventBadgeStyle(context, ev, DateTime.now());
-    final dateText = ev.start != null
-        ? DateFormat('EEEE, MMM d').format(ev.start!)
-        : 'Today';
-    final timeText = _formatEventRange(ev);
-
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (ctx) {
-        final rx = ctx.rx;
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(22, 4, 22, 24),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        ev.title,
-                        style: TextStyle(
-                          fontFamily: AppTheme.headerFont,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                          color: rx.textPrimary,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    _OneUiBadge(label: badge.label, color: badge.color),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                _DetailItem(
-                  icon: Icons.schedule_rounded,
-                  text: '$dateText • $timeText',
-                ),
-                if (ev.location != null && ev.location!.trim().isNotEmpty)
-                  _DetailItem(
-                    icon: Icons.place_outlined,
-                    text: ev.location!.trim(),
-                  ),
-                if (ev.organizer != null && ev.organizer!.trim().isNotEmpty)
-                  _DetailItem(
-                    icon: Icons.person_outline_rounded,
-                    text: ev.organizer!.trim(),
-                  ),
-                if (ev.description != null &&
-                    ev.description!.trim().isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: rx.card,
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Text(
-                      ev.description!.trim(),
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        height: 1.5,
-                        color: rx.textSecondary,
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    if (ev.meetLink != null && ev.meetLink!.trim().isNotEmpty)
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: () => launchUrl(
-                            Uri.parse(ev.meetLink!),
-                            mode: LaunchMode.externalApplication,
-                          ),
-                          icon: const Icon(Icons.videocam_outlined, size: 18),
-                          label: const Text('Join Meet'),
-                        ),
-                      ),
-                    if (ev.meetLink != null &&
-                        ev.meetLink!.trim().isNotEmpty &&
-                        ev.htmlLink != null &&
-                        ev.htmlLink!.isNotEmpty)
-                      const SizedBox(width: 10),
-                    if (ev.htmlLink != null && ev.htmlLink!.isNotEmpty)
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () => launchUrl(
-                            Uri.parse(ev.htmlLink!),
-                            mode: LaunchMode.externalApplication,
-                          ),
-                          icon: const Icon(Icons.open_in_new_rounded, size: 17),
-                          label: const Text('Calendar'),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: TextButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    child: const Text('Done'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+  void _openCalendar(
+    BuildContext context, {
+    CalendarViewMode initialView = CalendarViewMode.monthly,
+  }) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => CalendarScreen(
+          initialView: initialView,
+          onOpenSettings: onOpenSettings,
+        ),
+      ),
     );
   }
+
+  ({String label, Color color}) _eventBadgeStyle(
+      BuildContext context, CalendarEventItem ev, DateTime now) =>
+      eventBadgeStyle(context, ev, now);
 
   Future<void> _openInGmail(
     ScaffoldMessengerState? messenger,
@@ -308,7 +182,7 @@ class HomeScreen extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    _OneUiBadge(
+                    OneUiPillBadge(
                       label: mail.isUnread ? 'Unread' : 'Read',
                       color: mail.isUnread ? rx.accent : rx.textMuted,
                     ),
@@ -564,6 +438,7 @@ class HomeScreen extends ConsumerWidget {
                       upcomingCount: upcomingCount,
                       mailCount: home.mails.length,
                       unreadCount: unreadCount,
+                      onTapSchedule: () => _openCalendar(context),
                     ),
 
                     const SizedBox(height: 12),
@@ -633,6 +508,8 @@ class HomeScreen extends ConsumerWidget {
                       trailing: hasGoogle
                           ? '${home.events.length} event${home.events.length == 1 ? '' : 's'}'
                           : null,
+                      actionLabel: 'View calendar',
+                      onActionTap: () => _openCalendar(context),
                     ),
                     const SizedBox(height: 10),
                     _buildCalendarCard(context, ref, home, googleAuth, now),
@@ -730,7 +607,7 @@ class HomeScreen extends ConsumerWidget {
               event: home.events[i],
               now: now,
               badge: _eventBadgeStyle(context, home.events[i], now),
-              onTap: () => _showEventDetail(context, home.events[i]),
+              onTap: () => showCalendarEventDetailSheet(context, home.events[i]),
             ),
           ],
         ],
@@ -1068,6 +945,7 @@ class _DayKpiStrip extends StatelessWidget {
   final int upcomingCount;
   final int mailCount;
   final int unreadCount;
+  final VoidCallback? onTapSchedule;
 
   const _DayKpiStrip({
     required this.isSignedIn,
@@ -1076,6 +954,7 @@ class _DayKpiStrip extends StatelessWidget {
     required this.upcomingCount,
     required this.mailCount,
     required this.unreadCount,
+    this.onTapSchedule,
   });
 
   @override
@@ -1119,6 +998,7 @@ class _DayKpiStrip extends StatelessWidget {
             value: isSignedIn ? '$eventCount' : '--',
             status: eventStatus,
             statusColor: eventColor,
+            onTap: onTapSchedule,
           ),
         ),
         const SizedBox(width: 10),
@@ -1142,6 +1022,7 @@ class _KpiTile extends StatelessWidget {
   final String value;
   final String status;
   final Color statusColor;
+  final VoidCallback? onTap;
 
   const _KpiTile({
     required this.icon,
@@ -1149,6 +1030,7 @@ class _KpiTile extends StatelessWidget {
     required this.value,
     required this.status,
     required this.statusColor,
+    this.onTap,
   });
 
   @override
@@ -1156,6 +1038,7 @@ class _KpiTile extends StatelessWidget {
     final rx = context.rx;
     return OneUiCard(
       radius: 22,
+      onTap: onTap,
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1317,7 +1200,7 @@ class _EventRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
-            _OneUiBadge(label: badge.label, color: badge.color),
+            OneUiPillBadge(label: badge.label, color: badge.color),
           ],
         ),
       ),
@@ -1461,72 +1344,19 @@ class _SenderAvatar extends StatelessWidget {
   }
 }
 
-class _OneUiBadge extends StatelessWidget {
-  final String label;
-  final Color color;
-
-  const _OneUiBadge({required this.label, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: color,
-        ),
-      ),
-    );
-  }
-}
-
-class _DetailItem extends StatelessWidget {
-  final IconData icon;
-  final String text;
-
-  const _DetailItem({required this.icon, required this.text});
-
-  @override
-  Widget build(BuildContext context) {
-    final rx = context.rx;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 17, color: rx.accent),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                fontSize: 13.5,
-                color: rx.textPrimary,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class _SectionHeader extends StatelessWidget {
   final IconData icon;
   final String title;
   final String? trailing;
+  final String? actionLabel;
+  final VoidCallback? onActionTap;
 
   const _SectionHeader({
     required this.icon,
     required this.title,
     this.trailing,
+    this.actionLabel,
+    this.onActionTap,
   });
 
   @override
@@ -1548,14 +1378,50 @@ class _SectionHeader extends StatelessWidget {
               letterSpacing: -0.2,
             ),
           ),
-          const Spacer(),
-          if (trailing != null)
+          if (trailing != null) ...[
+            const SizedBox(width: 8),
             Text(
-              trailing!,
+              '• $trailing',
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
                 color: rx.textMuted,
+              ),
+            ),
+          ],
+          const Spacer(),
+          if (actionLabel != null && onActionTap != null)
+            InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: onActionTap,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 11,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: rx.accentSoft,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      actionLabel!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: rx.accent,
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 15,
+                      color: rx.accent,
+                    ),
+                  ],
+                ),
               ),
             ),
         ],

@@ -3,11 +3,11 @@
     android:id="@+id/s_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_black"
+    android:background="@drawable/widget_bg_oneui"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingHorizontal="12dp"
-    android:paddingVertical="8dp">
+    android:paddingHorizontal="14dp"
+    android:paddingVertical="10dp">
 
     <ImageView
         android:id="@+id/s_dot"
@@ -19,7 +19,7 @@
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="9dp"
+        android:layout_marginStart="10dp"
         android:layout_marginEnd="8dp"
         android:layout_weight="1"
         android:orientation="vertical">
@@ -39,18 +39,18 @@
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
                 android:text="Rexon Server"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp"
+                android:textColor="@color/w_text_primary"
+                android:textSize="13.5sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/s_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="5/5 UP"
-                android:textColor="#22C55E"
-                android:textSize="10sp"
+                android:fontFamily="sans-serif-medium"
+                android:text="5/5 up"
+                android:textColor="@color/w_badge_green_fg"
+                android:textSize="11sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
@@ -60,19 +60,19 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="1dp"
             android:ellipsize="end"
-            android:fontFamily="monospace"
+            android:fontFamily="sans-serif"
             android:maxLines="1"
-            android:text="CPU -- • RAM -- • TEMP --"
-            android:textColor="#A1A1AA"
-            android:textSize="9.5sp" />
+            android:text="CPU -- • RAM -- • --"
+            android:textColor="@color/w_text_secondary"
+            android:textSize="10.5sp" />
     </LinearLayout>
 
     <ImageButton
         android:id="@+id/s_refresh"
-        android:layout_width="28dp"
-        android:layout_height="28dp"
-        android:background="@drawable/widget_card_inner"
+        android:layout_width="30dp"
+        android:layout_height="30dp"
+        android:background="@drawable/widget_refresh_circle"
         android:contentDescription="Refresh status"
-        android:padding="6dp"
+        android:padding="7dp"
         android:src="@drawable/ic_w_refresh" />
 </LinearLayout>

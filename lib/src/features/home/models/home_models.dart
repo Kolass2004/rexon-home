@@ -160,6 +160,8 @@ class CalendarEventItem {
   final String? organizer;
   final String? meetLink;
   final String? htmlLink;
+  final int? colorValue;
+  final String? calendarName;
 
   const CalendarEventItem({
     required this.id,
@@ -172,6 +174,8 @@ class CalendarEventItem {
     this.organizer,
     this.meetLink,
     this.htmlLink,
+    this.colorValue,
+    this.calendarName,
   });
 
   EventLifecycle lifecycleAt(DateTime now) {
@@ -209,6 +213,8 @@ class CalendarEventItem {
         'organizer': organizer,
         'meetLink': meetLink,
         'htmlLink': htmlLink,
+        if (colorValue != null) 'colorValue': colorValue,
+        if (calendarName != null) 'calendarName': calendarName,
       };
 
   factory CalendarEventItem.fromJson(Map<String, dynamic> json) {
@@ -225,6 +231,8 @@ class CalendarEventItem {
       organizer: json['organizer'] as String?,
       meetLink: json['meetLink'] as String?,
       htmlLink: json['htmlLink'] as String?,
+      colorValue: json['colorValue'] as int?,
+      calendarName: json['calendarName'] as String?,
     );
   }
 }

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- One UI Light surface hierarchy matching RexonColors.light -->
+    <color name="w_surface">#FFFFFF</color>
+    <color name="w_card">#F0F3F8</color>
+    <color name="w_card_elevated">#F6F8FC</color>
+    <color name="w_border">#E3E8F0</color>
+
+    <!-- Now Brief hero gradient -->
+    <color name="w_brief_start">#E6EEFF</color>
+    <color name="w_brief_mid">#F3ECFF</color>
+    <color name="w_brief_end">#FFFFFF</color>
+
+    <!-- Typography -->
+    <color name="w_text_primary">#111418</color>
+    <color name="w_text_secondary">#525C6C</color>
+    <color name="w_text_muted">#8792A2</color>
+
+    <!-- Accents & controls -->
+    <color name="w_accent">#1B6EF3</color>
+    <color name="w_accent_soft">#E7F0FE</color>
+    <color name="w_on_accent">#FFFFFF</color>
+    <color name="w_pill_neutral">#E9EEF6</color>
+    <color name="w_refresh_bg">#EDF1F8</color>
+    <color name="w_progress_track">#DCE3EE</color>
+    <color name="w_cloud_tint">#94A3B8</color>
+
+    <!-- Semantic badges -->
+    <color name="w_badge_green_bg">#E6F7ED</color>
+    <color name="w_badge_green_fg">#16A34A</color>
+    <color name="w_badge_amber_bg">#FEF3D6</color>
+    <color name="w_badge_amber_fg">#D97706</color>
+    <color name="w_badge_red_bg">#FEECEC</color>
+    <color name="w_badge_red_fg">#DC2626</color>
+    <color name="w_badge_neutral_bg">#EAEEF5</color>
+    <color name="w_badge_neutral_fg">#64748B</color>
+</resources>
+

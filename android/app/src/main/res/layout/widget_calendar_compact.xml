@@ -3,22 +3,25 @@
     android:id="@+id/c_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_black"
+    android:background="@drawable/widget_bg_oneui"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="10dp">
+    android:paddingHorizontal="14dp"
+    android:paddingVertical="10dp">
 
     <ImageView
-        android:layout_width="18dp"
-        android:layout_height="18dp"
+        android:layout_width="30dp"
+        android:layout_height="30dp"
+        android:background="@drawable/widget_icon_soft_bg"
         android:contentDescription="Calendar"
+        android:padding="7dp"
         android:src="@drawable/ic_w_calendar" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
-        android:layout_marginEnd="6dp"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="8dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -30,29 +33,29 @@
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
             android:text="No events today"
-            android:textColor="#FFFFFF"
-            android:textSize="12.5sp"
+            android:textColor="@color/w_text_primary"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/c_next_meta"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
             android:ellipsize="end"
-            android:fontFamily="monospace"
+            android:fontFamily="sans-serif"
             android:maxLines="1"
-            android:text="TODAY • 0 EVENTS"
-            android:textColor="#A1A1AA"
-            android:textSize="9.5sp" />
+            android:text="Today • 0 events"
+            android:textColor="@color/w_text_secondary"
+            android:textSize="10.5sp" />
     </LinearLayout>
 
     <ImageButton
         android:id="@+id/c_refresh"
-        android:layout_width="28dp"
-        android:layout_height="28dp"
-        android:background="@drawable/widget_card_inner"
+        android:layout_width="30dp"
+        android:layout_height="30dp"
+        android:background="@drawable/widget_refresh_circle"
         android:contentDescription="Refresh calendar"
-        android:padding="6dp"
+        android:padding="7dp"
         android:src="@drawable/ic_w_refresh" />
 </LinearLayout>
-

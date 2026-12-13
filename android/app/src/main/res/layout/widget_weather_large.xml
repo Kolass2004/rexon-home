@@ -3,9 +3,9 @@
     android:id="@+id/w_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_black"
+    android:background="@drawable/widget_bg_brief"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="15dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -15,8 +15,8 @@
 
         <ImageView
             android:id="@+id/w_icon"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
             android:contentDescription="Weather"
             android:src="@drawable/ic_w_sun" />
 
@@ -33,9 +33,10 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:includeFontPadding="false"
+                android:letterSpacing="-0.03"
                 android:text="29°C"
-                android:textColor="#FFFFFF"
-                android:textSize="24sp"
+                android:textColor="@color/w_text_primary"
+                android:textSize="26sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -43,11 +44,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif"
                 android:maxLines="1"
-                android:text="Partly cloudy • Silukuvarpatty"
-                android:textColor="#A1A1AA"
-                android:textSize="10.5sp" />
+                android:text="Clear night"
+                android:textColor="@color/w_text_secondary"
+                android:textSize="11.5sp" />
         </LinearLayout>
 
         <TextView
@@ -55,13 +56,13 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
-            android:background="@drawable/widget_card_inner"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="7dp"
+            android:background="@drawable/widget_pill_neutral"
+            android:fontFamily="sans-serif-medium"
+            android:paddingHorizontal="9dp"
             android:paddingVertical="4dp"
             android:text="UV --"
-            android:textColor="#22C55E"
-            android:textSize="9.5sp"
+            android:textColor="@color/w_badge_green_fg"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <TextView
@@ -69,19 +70,21 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
-            android:background="@drawable/widget_card_inner"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="7dp"
+            android:background="@drawable/widget_pill_neutral"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:paddingHorizontal="9dp"
             android:paddingVertical="4dp"
             android:text="Silukuvarpatty"
-            android:textColor="#D4D4D8"
-            android:textSize="9.5sp" />
+            android:textColor="@color/w_text_secondary"
+            android:textSize="10sp" />
 
         <ImageButton
             android:id="@+id/w_refresh"
             android:layout_width="28dp"
             android:layout_height="28dp"
-            android:background="@drawable/widget_card_inner"
+            android:background="@drawable/widget_refresh_circle"
             android:contentDescription="Refresh"
             android:padding="6dp"
             android:src="@drawable/ic_w_refresh" />
@@ -91,30 +94,31 @@
         android:id="@+id/w_metrics"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="10dp"
         android:background="@drawable/widget_card_inner"
         android:ellipsize="end"
-        android:fontFamily="monospace"
+        android:fontFamily="sans-serif-medium"
         android:maxLines="1"
-        android:padding="7dp"
-        android:text="HUM 58%  •  WIND 12 km/h  •  UV 5.4 Mod"
-        android:textColor="#D4D4D8"
-        android:textSize="10sp" />
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp"
+        android:text="Humidity 75%  •  Wind 6 km/h  •  UV 0.0 Low"
+        android:textColor="@color/w_text_secondary"
+        android:textSize="11sp" />
 
     <TextView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:fontFamily="monospace"
-        android:text="HOURLY FORECAST"
-        android:textColor="#71717A"
-        android:textSize="9.5sp"
+        android:layout_marginTop="10dp"
+        android:fontFamily="sans-serif-medium"
+        android:text="Hourly forecast"
+        android:textColor="@color/w_text_muted"
+        android:textSize="11sp"
         android:textStyle="bold" />
 
     <ImageView
         android:id="@+id/w_curve_img"
         android:layout_width="match_parent"
-        android:layout_height="34dp"
+        android:layout_height="32dp"
         android:layout_marginTop="4dp"
         android:contentDescription="Hourly curve"
         android:scaleType="fitXY" />
@@ -122,6 +126,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
+        android:layout_marginTop="4dp"
         android:layout_weight="1"
         android:gravity="center_vertical"
         android:orientation="horizontal">
@@ -140,10 +145,10 @@
                 android:id="@+id/w_h0_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif-medium"
                 android:text="Now"
-                android:textColor="#FFFFFF"
-                android:textSize="9.5sp"
+                android:textColor="@color/w_accent"
+                android:textSize="10sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -152,7 +157,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:text="29°"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/w_text_primary"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -160,23 +165,24 @@
                 android:id="@+id/w_h0_icon"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
+                android:layout_marginTop="1dp"
                 android:src="@drawable/ic_w_sun" />
 
             <TextView
                 android:id="@+id/w_h0_wind"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif"
                 android:text="9km/h"
-                android:textColor="#71717A"
-                android:textSize="8.5sp" />
+                android:textColor="@color/w_text_muted"
+                android:textSize="9sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/w_h1"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginStart="4dp"
+            android:layout_marginStart="5dp"
             android:layout_weight="1"
             android:background="@drawable/widget_card_inner"
             android:gravity="center"
@@ -187,10 +193,10 @@
                 android:id="@+id/w_h1_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif"
                 android:text="22:00"
-                android:textColor="#A1A1AA"
-                android:textSize="9.5sp" />
+                android:textColor="@color/w_text_secondary"
+                android:textSize="10sp" />
 
             <TextView
                 android:id="@+id/w_h1_temp"
@@ -198,7 +204,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:text="27°"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/w_text_primary"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -206,23 +212,24 @@
                 android:id="@+id/w_h1_icon"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
+                android:layout_marginTop="1dp"
                 android:src="@drawable/ic_w_moon" />
 
             <TextView
                 android:id="@+id/w_h1_wind"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif"
                 android:text="8km/h"
-                android:textColor="#71717A"
-                android:textSize="8.5sp" />
+                android:textColor="@color/w_text_muted"
+                android:textSize="9sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/w_h2"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginStart="4dp"
+            android:layout_marginStart="5dp"
             android:layout_weight="1"
             android:background="@drawable/widget_card_inner"
             android:gravity="center"
@@ -233,10 +240,10 @@
                 android:id="@+id/w_h2_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif"
                 android:text="23:00"
-                android:textColor="#A1A1AA"
-                android:textSize="9.5sp" />
+                android:textColor="@color/w_text_secondary"
+                android:textSize="10sp" />
 
             <TextView
                 android:id="@+id/w_h2_temp"
@@ -244,7 +251,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:text="26°"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/w_text_primary"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -252,23 +259,24 @@
                 android:id="@+id/w_h2_icon"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
+                android:layout_marginTop="1dp"
                 android:src="@drawable/ic_w_moon" />
 
             <TextView
                 android:id="@+id/w_h2_wind"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif"
                 android:text="7km/h"
-                android:textColor="#71717A"
-                android:textSize="8.5sp" />
+                android:textColor="@color/w_text_muted"
+                android:textSize="9sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/w_h3"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginStart="4dp"
+            android:layout_marginStart="5dp"
             android:layout_weight="1"
             android:background="@drawable/widget_card_inner"
             android:gravity="center"
@@ -279,11 +287,10 @@
                 android:id="@+id/w_h3_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif"
                 android:text="11/12"
-                android:textColor="#F59E0B"
-                android:textSize="9.5sp"
-                android:textStyle="bold" />
+                android:textColor="@color/w_text_secondary"
+                android:textSize="10sp" />
 
             <TextView
                 android:id="@+id/w_h3_temp"
@@ -291,7 +298,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:text="25°"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/w_text_primary"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -299,23 +306,24 @@
                 android:id="@+id/w_h3_icon"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
+                android:layout_marginTop="1dp"
                 android:src="@drawable/ic_w_moon" />
 
             <TextView
                 android:id="@+id/w_h3_wind"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif"
                 android:text="7km/h"
-                android:textColor="#71717A"
-                android:textSize="8.5sp" />
+                android:textColor="@color/w_text_muted"
+                android:textSize="9sp" />
         </LinearLayout>
 
         <LinearLayout
             android:id="@+id/w_h4"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginStart="4dp"
+            android:layout_marginStart="5dp"
             android:layout_weight="1"
             android:background="@drawable/widget_card_inner"
             android:gravity="center"
@@ -326,10 +334,10 @@
                 android:id="@+id/w_h4_time"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif"
                 android:text="01:00"
-                android:textColor="#A1A1AA"
-                android:textSize="9.5sp" />
+                android:textColor="@color/w_text_secondary"
+                android:textSize="10sp" />
 
             <TextView
                 android:id="@+id/w_h4_temp"
@@ -337,7 +345,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:text="24°"
-                android:textColor="#FFFFFF"
+                android:textColor="@color/w_text_primary"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -345,16 +353,17 @@
                 android:id="@+id/w_h4_icon"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
+                android:layout_marginTop="1dp"
                 android:src="@drawable/ic_w_cloud" />
 
             <TextView
                 android:id="@+id/w_h4_wind"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif"
                 android:text="6km/h"
-                android:textColor="#71717A"
-                android:textSize="8.5sp" />
+                android:textColor="@color/w_text_muted"
+                android:textSize="9sp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -363,9 +372,8 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:fontFamily="monospace"
-        android:text="TAP FOR 48H HOURLY CURVE"
-        android:textColor="#71717A"
-        android:textSize="9sp" />
+        android:fontFamily="sans-serif"
+        android:text="Tap for 48h forecast"
+        android:textColor="@color/w_text_muted"
+        android:textSize="10sp" />
 </LinearLayout>
-

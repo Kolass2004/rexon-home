@@ -3,22 +3,25 @@
     android:id="@+id/h_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_black"
+    android:background="@drawable/widget_bg_brief"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="10dp">
+    android:paddingHorizontal="14dp"
+    android:paddingVertical="10dp">
 
     <ImageView
-        android:layout_width="22dp"
-        android:layout_height="22dp"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:background="@drawable/widget_icon_accent_bg"
         android:contentDescription="Hermes"
+        android:padding="5dp"
         android:src="@drawable/ic_w_hermes_logo" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
-        android:layout_marginEnd="6dp"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="8dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -26,9 +29,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:fontFamily="sans-serif-medium"
-            android:text="HERMES"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp"
+            android:text="Hermes"
+            android:textColor="@color/w_text_primary"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
@@ -36,24 +39,23 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:ellipsize="end"
-            android:fontFamily="monospace"
+            android:fontFamily="sans-serif-medium"
             android:maxLines="1"
             android:text="hermes-agent"
-            android:textColor="#22C55E"
-            android:textSize="9.5sp" />
+            android:textColor="@color/w_accent"
+            android:textSize="10.5sp" />
     </LinearLayout>
 
     <TextView
         android:id="@+id/h_new_chat"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:background="@drawable/widget_btn_white"
-        android:fontFamily="monospace"
-        android:paddingHorizontal="10dp"
-        android:paddingVertical="6dp"
-        android:text="ASK"
-        android:textColor="#000000"
-        android:textSize="10.5sp"
+        android:background="@drawable/widget_pill_accent"
+        android:fontFamily="sans-serif-medium"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="7dp"
+        android:text="Ask"
+        android:textColor="@color/w_on_accent"
+        android:textSize="11.5sp"
         android:textStyle="bold" />
 </LinearLayout>
-

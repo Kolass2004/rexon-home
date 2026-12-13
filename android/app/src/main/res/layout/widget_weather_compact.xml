@@ -3,23 +3,24 @@
     android:id="@+id/w_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_black"
+    android:background="@drawable/widget_bg_brief"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="10dp">
+    android:paddingHorizontal="14dp"
+    android:paddingVertical="10dp">
 
     <ImageView
         android:id="@+id/w_icon"
-        android:layout_width="24dp"
-        android:layout_height="24dp"
+        android:layout_width="28dp"
+        android:layout_height="28dp"
         android:contentDescription="Weather icon"
         android:src="@drawable/ic_w_sun" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
-        android:layout_marginEnd="6dp"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="8dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -35,43 +36,44 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="sans-serif-medium"
                 android:includeFontPadding="false"
+                android:letterSpacing="-0.02"
                 android:text="29°C"
-                android:textColor="#FFFFFF"
-                android:textSize="17sp"
+                android:textColor="@color/w_text_primary"
+                android:textSize="19sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/w_cond"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="8dp"
                 android:ellipsize="end"
-                android:fontFamily="monospace"
+                android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
-                android:text="Clear"
-                android:textColor="#A1A1AA"
-                android:textSize="10sp" />
+                android:text="Clear sky"
+                android:textColor="@color/w_text_secondary"
+                android:textSize="11.5sp" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/w_city"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
             android:ellipsize="end"
-            android:fontFamily="monospace"
+            android:fontFamily="sans-serif"
             android:maxLines="1"
             android:text="Silukuvarpatty"
-            android:textColor="#71717A"
-            android:textSize="10sp" />
+            android:textColor="@color/w_text_muted"
+            android:textSize="10.5sp" />
     </LinearLayout>
 
     <ImageButton
         android:id="@+id/w_refresh"
-        android:layout_width="28dp"
-        android:layout_height="28dp"
-        android:background="@drawable/widget_card_inner"
+        android:layout_width="30dp"
+        android:layout_height="30dp"
+        android:background="@drawable/widget_refresh_circle"
         android:contentDescription="Refresh weather"
-        android:padding="6dp"
+        android:padding="7dp"
         android:src="@drawable/ic_w_refresh" />
 </LinearLayout>
-

@@ -3,9 +3,9 @@
     android:id="@+id/c_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_black"
+    android:background="@drawable/widget_bg_oneui"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="14dp">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -14,21 +14,25 @@
         android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="18dp"
-            android:layout_height="18dp"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:background="@drawable/widget_icon_soft_bg"
             android:contentDescription="Calendar"
+            android:padding="6dp"
             android:src="@drawable/ic_w_calendar" />
 
         <TextView
             android:id="@+id/c_date"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="9dp"
             android:layout_weight="1"
+            android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
-            android:text="Today's Events"
-            android:textColor="#FFFFFF"
-            android:textSize="14sp"
+            android:maxLines="1"
+            android:text="Today's Schedule"
+            android:textColor="@color/w_text_primary"
+            android:textSize="14.5sp"
             android:textStyle="bold" />
 
         <TextView
@@ -36,22 +40,22 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
-            android:background="@drawable/widget_card_inner"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="7dp"
-            android:paddingVertical="3dp"
-            android:text="0 EVENTS"
-            android:textColor="#D4D4D8"
-            android:textSize="9.5sp"
+            android:background="@drawable/widget_pill_accent_soft"
+            android:fontFamily="sans-serif-medium"
+            android:paddingHorizontal="9dp"
+            android:paddingVertical="3.5dp"
+            android:text="0 events"
+            android:textColor="@color/w_accent"
+            android:textSize="10sp"
             android:textStyle="bold" />
 
         <ImageButton
             android:id="@+id/c_refresh"
-            android:layout_width="26dp"
-            android:layout_height="26dp"
-            android:background="@drawable/widget_card_inner"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:background="@drawable/widget_refresh_circle"
             android:contentDescription="Refresh"
-            android:padding="5dp"
+            android:padding="6dp"
             android:src="@drawable/ic_w_refresh" />
     </LinearLayout>
 
@@ -59,12 +63,13 @@
         android:id="@+id/c_row_0"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="10dp"
         android:layout_weight="1"
         android:background="@drawable/widget_card_inner"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp">
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="7dp">
 
         <LinearLayout
             android:layout_width="0dp"
@@ -80,31 +85,32 @@
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
                 android:text="No scheduled events today"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp"
+                android:textColor="@color/w_text_primary"
+                android:textSize="12.5sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/c_e0_time"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:layout_marginTop="1dp"
+                android:fontFamily="sans-serif"
                 android:text=""
-                android:textColor="#A1A1AA"
-                android:textSize="9.5sp" />
+                android:textColor="@color/w_text_secondary"
+                android:textSize="10.5sp" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/c_e0_badge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="6dp"
-            android:paddingVertical="2dp"
+            android:layout_marginStart="8dp"
+            android:fontFamily="sans-serif-medium"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp"
             android:text=""
-            android:textColor="#22C55E"
-            android:textSize="8.5sp"
+            android:textColor="@color/w_badge_green_fg"
+            android:textSize="9.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -112,12 +118,13 @@
         android:id="@+id/c_row_1"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="6dp"
         android:layout_weight="1"
         android:background="@drawable/widget_card_inner"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp">
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="7dp">
 
         <LinearLayout
             android:layout_width="0dp"
@@ -133,32 +140,32 @@
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
                 android:text=""
-                android:textColor="#FFFFFF"
-                android:textSize="12sp"
+                android:textColor="@color/w_text_primary"
+                android:textSize="12.5sp"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/c_e1_time"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="monospace"
+                android:layout_marginTop="1dp"
+                android:fontFamily="sans-serif"
                 android:text=""
-                android:textColor="#A1A1AA"
-                android:textSize="9.5sp" />
+                android:textColor="@color/w_text_secondary"
+                android:textSize="10.5sp" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/c_e1_badge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:fontFamily="monospace"
-            android:paddingHorizontal="6dp"
-            android:paddingVertical="2dp"
+            android:layout_marginStart="8dp"
+            android:fontFamily="sans-serif-medium"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp"
             android:text=""
-            android:textColor="#F59E0B"
-            android:textSize="8.5sp"
+            android:textColor="@color/w_badge_amber_fg"
+            android:textSize="9.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>
-

@@ -15,6 +15,8 @@ import 'package:rexon_home/src/features/files/screens/files_hub_screen.dart';
 import 'package:rexon_home/src/features/hermes/providers/hermes_provider.dart';
 import 'package:rexon_home/src/features/hermes/screens/hermes_chat_screen.dart';
 import 'package:rexon_home/src/features/hermes/services/hermes_notification_service.dart';
+import 'package:rexon_home/src/features/home/providers/calendar_provider.dart';
+import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
 import 'package:rexon_home/src/features/home/providers/home_provider.dart';
 import 'package:rexon_home/src/features/home/screens/home_screen.dart';
 import 'package:rexon_home/src/features/home/screens/weather_forecast_screen.dart';
@@ -36,6 +38,9 @@ class AppShell extends ConsumerStatefulWidget {
 class _AppShellState extends ConsumerState<AppShell>
     with WidgetsBindingObserver {
   int _selectedIndex = 0;
+  late final PageController _pageController =
+      PageController(initialPage: _selectedIndex);
+  bool _isAnimatingTab = false;
   String? _sftpPrefillHost;
   String? _sftpPrefillLabel;
 
@@ -43,6 +48,23 @@ class _AppShellState extends ConsumerState<AppShell>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Warm the full-year Calendar cache quietly once Google scopes are ready.
+    ref.listenManual<GoogleAuthState>(googleAuthProvider, (prev, next) {
+      if (next.isSignedIn && next.hasScopes && !(prev?.hasScopes ?? false)) {
+        unawaited(
+          ref.read(calendarProvider.notifier).ensureRangeLoaded(DateTime.now()),
+        );
+      }
+    });
+    Future.microtask(() {
+      if (!mounted) return;
+      final auth = ref.read(googleAuthProvider);
+      if (auth.isSignedIn && auth.hasScopes) {
+        unawaited(
+          ref.read(calendarProvider.notifier).ensureRangeLoaded(DateTime.now()),
+        );
+      }
+    });
     ShareReceiverBridge.listen((payload) {
       if (mounted) _processShare(payload);
     });
@@ -74,16 +96,16 @@ class _AppShellState extends ConsumerState<AppShell>
     final nav = rootNavigatorKey.currentState ?? Navigator.of(context);
     switch (req.route) {
       case 'weather':
-        setState(() => _selectedIndex = 0);
+        _selectTab(0);
         nav.popUntil((r) => r.isFirst);
         unawaited(nav.push(
           MaterialPageRoute(builder: (_) => const WeatherForecastScreen()),
         ));
       case 'status':
         nav.popUntil((r) => r.isFirst);
-        setState(() => _selectedIndex = 2);
+        _selectTab(2);
       case 'hermes':
-        setState(() => _selectedIndex = 0);
+        _selectTab(0);
         if (req.newChat) {
           await ref.read(hermesProvider.notifier).newSession();
         } else if (req.sessionId.isNotEmpty) {
@@ -99,13 +121,33 @@ class _AppShellState extends ConsumerState<AppShell>
         }
       case 'home':
         nav.popUntil((r) => r.isFirst);
-        setState(() => _selectedIndex = 0);
+        _selectTab(0);
+    }
+  }
+
+  void _selectTab(int idx) {
+    if (!mounted) return;
+    if (_selectedIndex != idx) {
+      setState(() => _selectedIndex = idx);
+    }
+    if (_pageController.hasClients) {
+      final currentPage = _pageController.page?.round() ?? _selectedIndex;
+      if (currentPage != idx) {
+        _isAnimatingTab = true;
+        _pageController
+            .animateToPage(
+              idx,
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+            )
+            .whenComplete(() => _isAnimatingTab = false);
+      }
     }
   }
 
   Future<void> _openHermesFromNotification(String sessionId) async {
     if (!mounted) return;
-    setState(() => _selectedIndex = 0);
+    _selectTab(0);
     if (sessionId.isNotEmpty) {
       await ref.read(hermesProvider.notifier).openOrFetchSession(sessionId);
     }
@@ -123,14 +165,13 @@ class _AppShellState extends ConsumerState<AppShell>
       context: context,
       ref: ref,
       payload: payload,
-      onSwitchTab: (idx) {
-        if (mounted) setState(() => _selectedIndex = idx);
-      },
+      onSwitchTab: _selectTab,
     );
   }
 
   @override
   void dispose() {
+    _pageController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -139,6 +180,9 @@ class _AppShellState extends ConsumerState<AppShell>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       ref.read(homeProvider.notifier).fetchGoogleData();
+      unawaited(
+        ref.read(calendarProvider.notifier).ensureRangeLoaded(DateTime.now()),
+      );
       ref.read(blogsProvider.notifier).fetchBlogs();
       ref.read(hermesProvider.notifier).fetchCronSessions();
     }
@@ -148,8 +192,8 @@ class _AppShellState extends ConsumerState<AppShell>
     setState(() {
       _sftpPrefillHost = host;
       _sftpPrefillLabel = label;
-      _selectedIndex = 3; // Files tab
     });
+    _selectTab(3); // Files tab
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => SftpTabScreen(
@@ -214,99 +258,238 @@ class _AppShellState extends ConsumerState<AppShell>
     }
 
     return Scaffold(
-      body: IndexedStack(
-        index: _selectedIndex,
+      backgroundColor: rx.bg,
+      body: PageView(
+        controller: _pageController,
+        onPageChanged: (idx) {
+          if (!_isAnimatingTab && idx != _selectedIndex && mounted) {
+            setState(() => _selectedIndex = idx);
+          }
+        },
         children: [
-          HomeScreen(
-            onOpenSettings: () => setState(() => _selectedIndex = 4),
+          _KeepAlivePage(
+            child: HomeScreen(
+              onOpenSettings: () => _selectTab(4),
+            ),
           ),
-          const BlogsScreen(),
-          StatusScreen(onOpenSftpForHost: _openSftpForHost),
-          FilesHubScreen(
-            sftpPrefillHost: _sftpPrefillHost,
-            sftpPrefillLabel: _sftpPrefillLabel,
-            onPrefillConsumed: () {
-              if (_sftpPrefillHost != null) {
-                setState(() {
-                  _sftpPrefillHost = null;
-                  _sftpPrefillLabel = null;
-                });
-              }
-            },
-            onUploadLocalToCloud: _uploadLocalNodeToCloud,
+          const _KeepAlivePage(child: BlogsScreen()),
+          _KeepAlivePage(
+            child: StatusScreen(onOpenSftpForHost: _openSftpForHost),
           ),
-          const SettingsScreen(),
+          _KeepAlivePage(
+            child: FilesHubScreen(
+              sftpPrefillHost: _sftpPrefillHost,
+              sftpPrefillLabel: _sftpPrefillLabel,
+              onPrefillConsumed: () {
+                if (_sftpPrefillHost != null) {
+                  setState(() {
+                    _sftpPrefillHost = null;
+                    _sftpPrefillLabel = null;
+                  });
+                }
+              },
+              onUploadLocalToCloud: _uploadLocalNodeToCloud,
+            ),
+          ),
+          const _KeepAlivePage(child: SettingsScreen()),
         ],
       ),
-      bottomNavigationBar: Container(
+      bottomNavigationBar: _FloatingShellNavBar(
+        selectedIndex: _selectedIndex,
+        onSelect: _selectTab,
+        statusDotColor: statusDotColor,
+        activeTransfers: activeTransfers,
+        sftpConnected: sftpConnected,
+      ),
+    );
+  }
+}
+
+class _KeepAlivePage extends StatefulWidget {
+  final Widget child;
+
+  const _KeepAlivePage({required this.child});
+
+  @override
+  State<_KeepAlivePage> createState() => _KeepAlivePageState();
+}
+
+class _KeepAlivePageState extends State<_KeepAlivePage>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
+class _FloatingShellNavBar extends StatelessWidget {
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+  final Color? statusDotColor;
+  final int activeTransfers;
+  final bool sftpConnected;
+
+  const _FloatingShellNavBar({
+    required this.selectedIndex,
+    required this.onSelect,
+    required this.statusDotColor,
+    required this.activeTransfers,
+    required this.sftpConnected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    final isDark = context.isDark;
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+
+    return Container(
+      color: rx.bg,
+      padding: EdgeInsets.fromLTRB(14, 6, 14, 10 + bottomInset),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         decoration: BoxDecoration(
-          color: rx.surface,
-          border: Border(top: BorderSide(color: rx.border, width: 0.8)),
-        ),
-        child: NavigationBar(
-          selectedIndex: _selectedIndex,
-          onDestinationSelected: (idx) => setState(() => _selectedIndex = idx),
-          destinations: [
-            const NavigationDestination(
-              icon: Icon(Icons.auto_awesome_mosaic_outlined),
-              selectedIcon: Icon(Icons.auto_awesome_mosaic_rounded),
-              label: 'Brief',
-            ),
-            const NavigationDestination(
-              icon: Icon(Icons.article_outlined),
-              selectedIcon: Icon(Icons.article_rounded),
-              label: 'Blogs',
-            ),
-            NavigationDestination(
-              icon: Badge(
-                isLabelVisible: statusDotColor != null,
-                backgroundColor: statusDotColor ?? rx.textMuted,
-                smallSize: 8,
-                child: const Icon(Icons.monitor_heart_outlined),
-              ),
-              selectedIcon: Badge(
-                isLabelVisible: statusDotColor != null,
-                backgroundColor: statusDotColor ?? rx.textMuted,
-                smallSize: 8,
-                child: const Icon(Icons.monitor_heart_rounded),
-              ),
-              label: 'Status',
-            ),
-            NavigationDestination(
-              icon: Badge(
-                isLabelVisible: activeTransfers > 0 || sftpConnected,
-                backgroundColor: activeTransfers > 0 ? rx.accent : rx.success,
-                label: activeTransfers > 0
-                    ? Text('$activeTransfers',
-                        style: const TextStyle(
-                            fontSize: 10,
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold))
-                    : null,
-                smallSize: activeTransfers > 0 ? null : 8,
-                child: const Icon(Icons.folder_outlined),
-              ),
-              selectedIcon: Badge(
-                isLabelVisible: activeTransfers > 0 || sftpConnected,
-                backgroundColor: activeTransfers > 0 ? rx.accent : rx.success,
-                label: activeTransfers > 0
-                    ? Text('$activeTransfers',
-                        style: const TextStyle(
-                            fontSize: 10,
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold))
-                    : null,
-                smallSize: activeTransfers > 0 ? null : 8,
-                child: const Icon(Icons.folder_rounded),
-              ),
-              label: 'Files',
-            ),
-            const NavigationDestination(
-              icon: Icon(Icons.tune_rounded),
-              selectedIcon: Icon(Icons.tune_rounded),
-              label: 'Settings',
+          color: rx.surface.withValues(alpha: isDark ? 0.96 : 0.98),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: rx.border,
+            width: isDark ? 0.8 : 0.7,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: isDark
+                  ? Colors.black.withValues(alpha: 0.45)
+                  : const Color(0x160F172A),
+              blurRadius: 20,
+              offset: const Offset(0, 6),
             ),
           ],
+        ),
+        child: Row(
+          children: [
+            _ShellNavItem(
+              label: 'Brief',
+              selected: selectedIndex == 0,
+              icon: Icons.auto_awesome_mosaic_outlined,
+              selectedIcon: Icons.auto_awesome_mosaic_rounded,
+              onTap: () => onSelect(0),
+            ),
+            _ShellNavItem(
+              label: 'Blogs',
+              selected: selectedIndex == 1,
+              icon: Icons.article_outlined,
+              selectedIcon: Icons.article_rounded,
+              onTap: () => onSelect(1),
+            ),
+            _ShellNavItem(
+              label: 'Status',
+              selected: selectedIndex == 2,
+              icon: Icons.monitor_heart_outlined,
+              selectedIcon: Icons.monitor_heart_rounded,
+              badgeColor: statusDotColor,
+              onTap: () => onSelect(2),
+            ),
+            _ShellNavItem(
+              label: 'Files',
+              selected: selectedIndex == 3,
+              icon: Icons.folder_outlined,
+              selectedIcon: Icons.folder_rounded,
+              badgeColor: activeTransfers > 0
+                  ? rx.accent
+                  : (sftpConnected ? rx.success : null),
+              badgeText: activeTransfers > 0 ? '$activeTransfers' : null,
+              onTap: () => onSelect(3),
+            ),
+            _ShellNavItem(
+              label: 'Settings',
+              selected: selectedIndex == 4,
+              icon: Icons.tune_rounded,
+              selectedIcon: Icons.tune_rounded,
+              onTap: () => onSelect(4),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ShellNavItem extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final IconData icon;
+  final IconData selectedIcon;
+  final Color? badgeColor;
+  final String? badgeText;
+  final VoidCallback onTap;
+
+  const _ShellNavItem({
+    required this.label,
+    required this.selected,
+    required this.icon,
+    required this.selectedIcon,
+    this.badgeColor,
+    this.badgeText,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    final fg = selected ? rx.textPrimary : rx.textSecondary;
+
+    Widget iconWidget = Icon(selected ? selectedIcon : icon, size: 20, color: fg);
+    if (badgeColor != null) {
+      iconWidget = Badge(
+        backgroundColor: badgeColor,
+        label: badgeText != null
+            ? Text(
+                badgeText!,
+                style: const TextStyle(
+                  fontSize: 9.5,
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+              )
+            : null,
+        smallSize: badgeText != null ? null : 8,
+        child: iconWidget,
+      );
+    }
+
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          decoration: BoxDecoration(
+            color: selected ? rx.card : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              iconWidget,
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

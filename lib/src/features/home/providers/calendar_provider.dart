@@ -145,7 +145,7 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
     state = state.copyWith(searchQuery: query);
   }
 
-  Future<void> selectDate(DateTime date, {bool syncMonth = true}) async {
+  void selectDate(DateTime date, {bool syncMonth = true}) {
     final normalized = _dateOnly(date);
     final nextMonth = syncMonth
         ? DateTime(normalized.year, normalized.month)
@@ -154,24 +154,47 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
       selectedDate: normalized,
       focusedMonth: nextMonth,
     );
-    await ensureRangeLoaded(normalized);
+    unawaited(ensureRangeLoaded(normalized));
   }
 
-  Future<void> goToToday() async {
+  void openMonthInstant(int year, int month) {
+    final targetMonth = DateTime(year, month, 1);
+    final keepSelected =
+        state.selectedDate.year == year && state.selectedDate.month == month;
+    final nextSelected = keepSelected ? state.selectedDate : targetMonth;
+    state = state.copyWith(
+      viewMode: CalendarViewMode.month,
+      focusedMonth: targetMonth,
+      selectedDate: nextSelected,
+    );
+    unawaited(ensureRangeLoaded(targetMonth));
+  }
+
+  void openDayInstant(DateTime date) {
+    final normalized = _dateOnly(date);
+    state = state.copyWith(
+      viewMode: CalendarViewMode.day,
+      focusedMonth: DateTime(normalized.year, normalized.month),
+      selectedDate: normalized,
+    );
+    unawaited(ensureRangeLoaded(normalized));
+  }
+
+  void goToToday() {
     final today = _dateOnly(DateTime.now());
     state = state.copyWith(
       selectedDate: today,
       focusedMonth: DateTime(today.year, today.month),
     );
-    await ensureRangeLoaded(today);
+    unawaited(ensureRangeLoaded(today));
   }
 
-  Future<void> stepPeriod(int delta) async {
+  void stepPeriod(int delta) {
     switch (state.viewMode) {
       case CalendarViewMode.day:
-        await selectDate(state.selectedDate.add(Duration(days: delta)));
+        selectDate(state.selectedDate.add(Duration(days: delta)));
       case CalendarViewMode.week:
-        await selectDate(state.selectedDate.add(Duration(days: delta * 7)));
+        selectDate(state.selectedDate.add(Duration(days: delta * 7)));
       case CalendarViewMode.month:
         final nextMonth = DateTime(
           state.focusedMonth.year,
@@ -185,7 +208,7 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
           focusedMonth: nextMonth,
           selectedDate: nextSelected,
         );
-        await ensureRangeLoaded(nextMonth);
+        unawaited(ensureRangeLoaded(nextMonth));
       case CalendarViewMode.year:
         final nextMonth = DateTime(
           state.focusedMonth.year + delta,
@@ -199,6 +222,7 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
           focusedMonth: nextMonth,
           selectedDate: nextSelected,
         );
+        unawaited(ensureRangeLoaded(nextMonth));
     }
   }
 
@@ -215,12 +239,12 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
       return;
     }
 
-    // Pad 10 days before/after the month so week transitions across month edges
-    // already have events loaded without spinner flicker.
-    final monthStart = DateTime(anchor.year, anchor.month, 1);
-    final monthEnd = DateTime(anchor.year, anchor.month + 1, 0);
-    final neededStart = monthStart.subtract(const Duration(days: 10));
-    final neededEnd = monthEnd.add(const Duration(days: 11));
+    // Load full calendar year (+/- 7 days) once so month/week/day transitions
+    // inside the year are always instantaneous with cached events.
+    final yearStart = DateTime(anchor.year, 1, 1);
+    final yearEnd = DateTime(anchor.year, 12, 31);
+    final neededStart = yearStart.subtract(const Duration(days: 7));
+    final neededEnd = yearEnd.add(const Duration(days: 8));
 
     if (!forceRefresh &&
         state.loadedStart != null &&
@@ -333,49 +357,63 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
     required DateTime timeMax,
   }) async {
     final encodedId = Uri.encodeComponent(calendarId);
-    final res = await _dio.get<Map<String, dynamic>>(
-      'https://www.googleapis.com/calendar/v3/calendars/$encodedId/events',
-      queryParameters: {
-        'timeMin': _toRfc3339Local(timeMin),
-        'timeMax': _toRfc3339Local(timeMax),
-        'maxResults': 250,
-        'singleEvents': true,
-        'orderBy': 'startTime',
-      },
-      options: Options(headers: headers),
-    );
+    final collected = <CalendarEventItem>[];
+    String? pageToken;
 
-    return (res.data?['items'] as List<dynamic>? ?? [])
-        .whereType<Map<String, dynamic>>()
-        .where((ev) => ev['status'] != 'cancelled')
-        .map((ev) {
-      final startMap = ev['start'] as Map<String, dynamic>?;
-      final endMap = ev['end'] as Map<String, dynamic>?;
-      final startDtStr = startMap?['dateTime'] as String?;
-      final startDateStr = startMap?['date'] as String?;
-      final endDtStr = endMap?['dateTime'] as String?;
-      final endDateStr = endMap?['date'] as String?;
-      final isAllDay = startDtStr == null && startDateStr != null;
-      final parsedStart = DateTime.tryParse(startDtStr ?? startDateStr ?? '');
-      final parsedEnd = DateTime.tryParse(endDtStr ?? endDateStr ?? '');
-      final org = ev['organizer'] as Map<String, dynamic>?;
-
-      return CalendarEventItem(
-        id: (ev['id'] as String?) ?? '',
-        title: (ev['summary'] as String?) ?? '(Untitled)',
-        start: parsedStart?.toLocal(),
-        end: parsedEnd?.toLocal(),
-        isAllDay: isAllDay,
-        location: ev['location'] as String?,
-        description: ev['description'] as String?,
-        organizer:
-            (org?['displayName'] as String?) ?? (org?['email'] as String?),
-        meetLink: ev['hangoutLink'] as String?,
-        htmlLink: ev['htmlLink'] as String?,
-        colorValue: _eventColorFromId(ev['colorId'] as String?) ?? fallbackColor,
-        calendarName: calendarName,
+    for (var page = 0; page < 4; page++) {
+      final res = await _dio.get<Map<String, dynamic>>(
+        'https://www.googleapis.com/calendar/v3/calendars/$encodedId/events',
+        queryParameters: {
+          'timeMin': _toRfc3339Local(timeMin),
+          'timeMax': _toRfc3339Local(timeMax),
+          'maxResults': 2500,
+          'singleEvents': true,
+          'orderBy': 'startTime',
+          'pageToken': ?pageToken,
+        },
+        options: Options(headers: headers),
       );
-    }).toList();
+
+      final pageItems = (res.data?['items'] as List<dynamic>? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .where((ev) => ev['status'] != 'cancelled')
+          .map((ev) {
+        final startMap = ev['start'] as Map<String, dynamic>?;
+        final endMap = ev['end'] as Map<String, dynamic>?;
+        final startDtStr = startMap?['dateTime'] as String?;
+        final startDateStr = startMap?['date'] as String?;
+        final endDtStr = endMap?['dateTime'] as String?;
+        final endDateStr = endMap?['date'] as String?;
+        final isAllDay = startDtStr == null && startDateStr != null;
+        final parsedStart =
+            DateTime.tryParse(startDtStr ?? startDateStr ?? '');
+        final parsedEnd = DateTime.tryParse(endDtStr ?? endDateStr ?? '');
+        final org = ev['organizer'] as Map<String, dynamic>?;
+
+        return CalendarEventItem(
+          id: (ev['id'] as String?) ?? '',
+          title: (ev['summary'] as String?) ?? '(Untitled)',
+          start: parsedStart?.toLocal(),
+          end: parsedEnd?.toLocal(),
+          isAllDay: isAllDay,
+          location: ev['location'] as String?,
+          description: ev['description'] as String?,
+          organizer:
+              (org?['displayName'] as String?) ?? (org?['email'] as String?),
+          meetLink: ev['hangoutLink'] as String?,
+          htmlLink: ev['htmlLink'] as String?,
+          colorValue:
+              _eventColorFromId(ev['colorId'] as String?) ?? fallbackColor,
+          calendarName: calendarName,
+        );
+      });
+
+      collected.addAll(pageItems);
+      pageToken = res.data?['nextPageToken'] as String?;
+      if (pageToken == null || pageToken.isEmpty) break;
+    }
+
+    return collected;
   }
 
   List<CalendarEventItem> _mergeEvents(
@@ -411,7 +449,7 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
 
   Future<void> _persistCache(List<CalendarEventItem> items) async {
     try {
-      final encoded = jsonEncode(items.take(200).map((e) => e.toJson()).toList());
+      final encoded = jsonEncode(items.take(1000).map((e) => e.toJson()).toList());
       await _storage.write(key: _cacheKey, value: encoded);
     } catch (_) {}
   }

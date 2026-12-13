@@ -149,7 +149,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     );
 
     if (picked != null && mounted) {
-      await ref.read(calendarProvider.notifier).selectDate(picked);
+      ref.read(calendarProvider.notifier).selectDate(picked);
     }
   }
 
@@ -302,9 +302,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                                 }
                               });
                             case 'today':
-                              await ref
-                                  .read(calendarProvider.notifier)
-                                  .goToToday();
+                              ref.read(calendarProvider.notifier).goToToday();
                             case 'refresh':
                               await ref
                                   .read(calendarProvider.notifier)
@@ -439,7 +437,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
               bottom: 14 + MediaQuery.of(context).padding.bottom,
               child: _FloatingCalendarNavBar(
                 mode: cal.viewMode,
-                todayDay: today.day,
+                selectedDay: cal.selectedDate.day,
                 onChanged: (m) {
                   if (m != CalendarViewMode.day && _showDayTimeline) {
                     setState(() => _showDayTimeline = false);
@@ -547,11 +545,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
         query: cal.searchQuery.trim(),
         results: cal.searchResults(),
         now: now,
-        onJumpToDate: (d) async {
+        onJumpToDate: (d) {
           _searchCtrl.clear();
           ref.read(calendarProvider.notifier).setSearchQuery('');
           setState(() => _showSearch = false);
-          await ref.read(calendarProvider.notifier).selectDate(d);
+          ref.read(calendarProvider.notifier).selectDate(d);
           ref.read(calendarProvider.notifier).setViewMode(CalendarViewMode.month);
         },
       );
@@ -561,14 +559,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
       CalendarViewMode.year => _YearGridView(
           year: cal.focusedMonth.year,
           today: today,
-          onSelectMonth: (month) async {
-            await ref
-                .read(calendarProvider.notifier)
-                .selectDate(DateTime(cal.focusedMonth.year, month, 1));
-            ref
-                .read(calendarProvider.notifier)
-                .setViewMode(CalendarViewMode.month);
-          },
+          selectedDate: cal.selectedDate,
+          onSelectMonth: (month) => ref
+              .read(calendarProvider.notifier)
+              .openMonthInstant(cal.focusedMonth.year, month),
           onStepYear: (delta) =>
               ref.read(calendarProvider.notifier).stepPeriod(delta),
         ),
@@ -580,7 +574,6 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
               ref.read(calendarProvider.notifier).selectDate(d),
           onStepMonth: (delta) =>
               ref.read(calendarProvider.notifier).stepPeriod(delta),
-          onRefresh: () => ref.read(calendarProvider.notifier).refresh(),
         ),
       CalendarViewMode.week => _WeekSheetView(
           cal: cal,
@@ -590,13 +583,8 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
               ref.read(calendarProvider.notifier).selectDate(d),
           onStepWeek: (delta) =>
               ref.read(calendarProvider.notifier).stepPeriod(delta),
-          onRefresh: () => ref.read(calendarProvider.notifier).refresh(),
-          onOpenDay: (d) async {
-            await ref.read(calendarProvider.notifier).selectDate(d);
-            ref
-                .read(calendarProvider.notifier)
-                .setViewMode(CalendarViewMode.day);
-          },
+          onOpenDay: (d) =>
+              ref.read(calendarProvider.notifier).openDayInstant(d),
         ),
       CalendarViewMode.day => _DayHeroView(
           cal: cal,
@@ -607,7 +595,6 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
               setState(() => _showDayTimeline = !_showDayTimeline),
           onStepDay: (delta) =>
               ref.read(calendarProvider.notifier).stepPeriod(delta),
-          onRefresh: () => ref.read(calendarProvider.notifier).refresh(),
         ),
     };
   }
@@ -619,12 +606,12 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
 
 class _FloatingCalendarNavBar extends StatelessWidget {
   final CalendarViewMode mode;
-  final int todayDay;
+  final int selectedDay;
   final ValueChanged<CalendarViewMode> onChanged;
 
   const _FloatingCalendarNavBar({
     required this.mode,
-    required this.todayDay,
+    required this.selectedDay,
     required this.onChanged,
   });
 
@@ -675,7 +662,7 @@ class _FloatingCalendarNavBar extends StatelessWidget {
           _NavTabItem(
             label: 'Day',
             selected: mode == CalendarViewMode.day,
-            dayBadge: '$todayDay',
+            dayBadge: '$selectedDay',
             onTap: () => onChanged(CalendarViewMode.day),
           ),
         ],
@@ -767,12 +754,14 @@ class _NavTabItem extends StatelessWidget {
 class _YearGridView extends StatelessWidget {
   final int year;
   final DateTime today;
+  final DateTime selectedDate;
   final ValueChanged<int> onSelectMonth;
   final ValueChanged<int> onStepYear;
 
   const _YearGridView({
     required this.year,
     required this.today,
+    required this.selectedDate,
     required this.onSelectMonth,
     required this.onStepYear,
   });
@@ -802,6 +791,8 @@ class _YearGridView extends StatelessWidget {
         ),
         itemBuilder: (context, idx) {
           final month = idx + 1;
+          final isSelectedMonth =
+              year == selectedDate.year && month == selectedDate.month;
           final isCurrentMonth = year == today.year && month == today.month;
           final monthName = DateFormat('MMM').format(DateTime(year, month));
           final first = DateTime(year, month, 1);
@@ -816,14 +807,22 @@ class _YearGridView extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    monthName,
-                    style: TextStyle(
-                      fontFamily: AppTheme.headerFont,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: isCurrentMonth ? rx.accent : rx.textPrimary,
-                    ),
+                  Row(
+                    children: [
+                      Text(
+                        monthName,
+                        style: TextStyle(
+                          fontFamily: AppTheme.headerFont,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: isSelectedMonth
+                              ? rx.accent
+                              : (isCurrentMonth
+                                  ? rx.accent.withValues(alpha: 0.75)
+                                  : rx.textPrimary),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 6),
                   Row(
@@ -862,28 +861,41 @@ class _YearGridView extends StatelessWidget {
                         final isToday = year == today.year &&
                             month == today.month &&
                             dayNum == today.day;
+                        final isSelected = year == selectedDate.year &&
+                            month == selectedDate.month &&
+                            dayNum == selectedDate.day;
                         final isWeekend = date.weekday == DateTime.sunday ||
                             date.weekday == DateTime.saturday;
                         return Center(
                           child: Container(
-                            width: 15,
-                            height: 15,
+                            width: 16,
+                            height: 16,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              color: isToday ? rx.accent : Colors.transparent,
+                              color: isToday
+                                  ? rx.accent
+                                  : (isSelected
+                                      ? rx.accentSoft
+                                      : Colors.transparent),
                               borderRadius: BorderRadius.circular(5),
+                              border: !isToday && isSelected
+                                  ? Border.all(color: rx.accent, width: 1.1)
+                                  : null,
                             ),
                             child: Text(
                               '$dayNum',
                               style: TextStyle(
-                                fontSize: 8.8,
-                                fontWeight:
-                                    isToday ? FontWeight.w800 : FontWeight.w500,
+                                fontSize: 8.5,
+                                fontWeight: isToday || isSelected
+                                    ? FontWeight.w800
+                                    : FontWeight.w500,
                                 color: isToday
                                     ? rx.onAccent
-                                    : (isWeekend
+                                    : (isSelected
                                         ? rx.accent
-                                        : rx.textPrimary),
+                                        : (isWeekend
+                                            ? rx.accent
+                                            : rx.textPrimary)),
                               ),
                             ),
                           ),
@@ -902,16 +914,15 @@ class _YearGridView extends StatelessWidget {
 }
 
 // =============================================================================
-// 2. Month View (Clean Top Surface Sheet + Floating Event Cards — Screenshot 1)
+// 2. Month View (Expandable Top Sheet Animation + Event Cards)
 // =============================================================================
 
-class _MonthSheetView extends StatelessWidget {
+class _MonthSheetView extends StatefulWidget {
   final CalendarState cal;
   final DateTime now;
   final DateTime today;
   final ValueChanged<DateTime> onSelectDate;
   final ValueChanged<int> onStepMonth;
-  final Future<void> Function() onRefresh;
 
   const _MonthSheetView({
     required this.cal,
@@ -919,195 +930,554 @@ class _MonthSheetView extends StatelessWidget {
     required this.today,
     required this.onSelectDate,
     required this.onStepMonth,
-    required this.onRefresh,
   });
+
+  @override
+  State<_MonthSheetView> createState() => _MonthSheetViewState();
+}
+
+class _MonthSheetViewState extends State<_MonthSheetView>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _expandCtrl = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+  );
+
+  @override
+  void dispose() {
+    _expandCtrl.dispose();
+    super.dispose();
+  }
 
   bool _sameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
+  void _toggleExpanded() {
+    final target = _expandCtrl.value >= 0.5 ? 0.0 : 1.0;
+    _expandCtrl.animateTo(
+      target,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _onVerticalDragUpdate(DragUpdateDetails details, double dragRange) {
+    final delta = details.primaryDelta ?? 0;
+    _expandCtrl.value =
+        (_expandCtrl.value + delta / dragRange).clamp(0.0, 1.0);
+  }
+
+  void _onVerticalDragEnd(DragEndDetails details) {
+    final v = details.primaryVelocity ?? 0;
+    final target = v > 200
+        ? 1.0
+        : (v < -200 ? 0.0 : (_expandCtrl.value >= 0.42 ? 1.0 : 0.0));
+    _expandCtrl.animateTo(
+      target,
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final rx = context.rx;
-    final monthFirst = DateTime(cal.focusedMonth.year, cal.focusedMonth.month, 1);
+    final isDark = context.isDark;
+    final cal = widget.cal;
+    final monthFirst =
+        DateTime(cal.focusedMonth.year, cal.focusedMonth.month, 1);
     final leadingEmpty = monthFirst.weekday % 7;
     final gridStart = monthFirst.subtract(Duration(days: leadingEmpty));
     final daysInMonth =
         DateTime(cal.focusedMonth.year, cal.focusedMonth.month + 1, 0).day;
-    final totalCells = ((leadingEmpty + daysInMonth) > 35) ? 42 : 35;
-
+    final rowCount = ((leadingEmpty + daysInMonth) > 35) ? 6 : 5;
     final selectedEvents = cal.eventsForDate(cal.selectedDate);
 
-    return RefreshIndicator(
-      onRefresh: onRefresh,
-      color: rx.accent,
-      child: ListView(
-        padding: EdgeInsets.only(
-          bottom: 110 + MediaQuery.of(context).padding.bottom,
-        ),
-        children: [
-          // Top One UI Month Sheet
-          GestureDetector(
-            onHorizontalDragEnd: (details) {
-              final v = details.primaryVelocity ?? 0;
-              if (v > 250) onStepMonth(-1);
-              if (v < -250) onStepMonth(1);
-            },
-            child: Container(
-              decoration: BoxDecoration(
-                color: rx.surface,
-                borderRadius: const BorderRadius.vertical(
-                  bottom: Radius.circular(28),
+    // Precompute cell metadata & pre-built expanded chip lists once per rebuild
+    // so dragging/animating at 120Hz performs zero per-frame filtering or text layout.
+    final weeks = List.generate(rowCount, (r) {
+      return List.generate(7, (c) {
+        final day = gridStart.add(Duration(days: r * 7 + c));
+        return (
+          day: day,
+          inMonth: day.month == cal.focusedMonth.month,
+          isToday: _sameDay(day, widget.today),
+          isSelected: _sameDay(day, cal.selectedDate),
+          isWeekend: day.weekday == DateTime.sunday ||
+              day.weekday == DateTime.saturday,
+          events: cal.eventsForDate(day),
+        );
+      });
+    });
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final bottomClearance = 94.0 + MediaQuery.of(context).padding.bottom;
+        final availableForExpanded =
+            math.max(290.0, constraints.maxHeight - bottomClearance - 52);
+        final expandedCellHeight =
+            (availableForExpanded / rowCount).clamp(74.0, 108.0);
+        const collapsedCellHeight = 46.0;
+        final dragRange =
+            math.max(120.0, (expandedCellHeight - collapsedCellHeight) * rowCount);
+
+        final maxSlots =
+            ((expandedCellHeight - 31.0) / 16.0).floor().clamp(1, 3);
+
+        return Stack(
+          children: [
+            // Underlying Floating Event Cards layer (never re-layouts during sheet pull)
+            AnimatedBuilder(
+              animation: _expandCtrl,
+              builder: (context, child) {
+                final t = Curves.easeOutCubic.transform(_expandCtrl.value);
+                final listTop = 8 +
+                    18 + // weekday header
+                    8 +
+                    rowCount * (collapsedCellHeight + 4) +
+                    22;
+                final listOpacity = (1.0 - t * 1.8).clamp(0.0, 1.0);
+                return Positioned(
+                  top: listTop + t * 28,
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: IgnorePointer(
+                    ignoring: t > 0.35,
+                    child: Opacity(
+                      opacity: listOpacity,
+                      child: child,
+                    ),
+                  ),
+                );
+              },
+              child: ListView(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  14,
+                  16,
+                  110 + MediaQuery.of(context).padding.bottom,
                 ),
-                boxShadow: context.isDark
-                    ? null
-                    : [
-                        BoxShadow(
-                          color: rx.shadow,
-                          blurRadius: 16,
-                          offset: const Offset(0, 6),
-                        ),
-                      ],
-              ),
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-              child: Column(
                 children: [
-                  Row(
-                    children: const [
-                      'SUN',
-                      'MON',
-                      'TUE',
-                      'WED',
-                      'THU',
-                      'FRI',
-                      'SAT',
-                    ]
-                        .map(
-                          (d) => Expanded(
-                            child: Center(
-                              child: Text(
-                                d,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 0.4,
-                                  color: rx.textSecondary,
-                                ),
+                  if (cal.error != null) ...[
+                    _ErrorBanner(message: cal.error!),
+                    const SizedBox(height: 10),
+                  ],
+                  if (selectedEvents.isEmpty)
+                    OneUiCard(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 18,
+                        vertical: 20,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.event_available_rounded,
+                            size: 20,
+                            color: rx.textMuted,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'No events on ${DateFormat('EEE, MMM d').format(cal.selectedDate)}',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                color: rx.textSecondary,
                               ),
                             ),
                           ),
-                        )
-                        .toList(),
-                  ),
-                  const SizedBox(height: 10),
-                  GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: totalCells,
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 7,
-                      mainAxisSpacing: 6,
-                      crossAxisSpacing: 4,
-                      mainAxisExtent: 46,
-                    ),
-                    itemBuilder: (_, idx) {
-                      final day = gridStart.add(Duration(days: idx));
-                      final inMonth = day.month == cal.focusedMonth.month;
-                      final isToday = _sameDay(day, today);
-                      final isSelected = _sameDay(day, cal.selectedDate);
-                      final isWeekend = day.weekday == DateTime.sunday ||
-                          day.weekday == DateTime.saturday;
-                      final dayEvents = cal.eventsForDate(day);
-
-                      return _OneUiDateSquircleCell(
-                        dayNumber: day.day,
-                        inMonth: inMonth,
-                        isToday: isToday,
-                        isSelected: isSelected,
-                        isWeekend: isWeekend,
-                        dotColor: dayEvents.isEmpty
-                            ? null
-                            : (isToday
-                                ? rx.onAccent.withValues(alpha: 0.85)
-                                : (inMonth
-                                    ? rx.textMuted.withValues(alpha: 0.65)
-                                    : rx.textMuted.withValues(alpha: 0.25))),
-                        onTap: () => onSelectDate(day),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  Container(
-                    width: 34,
-                    height: 3.5,
-                    decoration: BoxDecoration(
-                      color: rx.border,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
+                          TextButton(
+                            onPressed: () =>
+                                openCreateEventInGoogleCalendar(
+                                    cal.selectedDate),
+                            child: const Text('Add'),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    for (var i = 0; i < selectedEvents.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 10),
+                      _OneUiFloatingEventCard(
+                        event: selectedEvents[i],
+                        now: widget.now,
+                      ),
+                    ],
                 ],
               ),
             ),
-          ),
 
-          const SizedBox(height: 14),
-
-          if (cal.error != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: _ErrorBanner(message: cal.error!),
-            ),
-
-          if (selectedEvents.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: OneUiCard(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 20,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.event_available_rounded,
-                      size: 20,
-                      color: rx.textMuted,
+            // Top Expanding One UI Month Sheet
+            Align(
+              alignment: Alignment.topCenter,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragEnd: (details) {
+                  final v = details.primaryVelocity ?? 0;
+                  if (v > 250) widget.onStepMonth(-1);
+                  if (v < -250) widget.onStepMonth(1);
+                },
+                onVerticalDragUpdate: (details) =>
+                    _onVerticalDragUpdate(details, dragRange),
+                onVerticalDragEnd: _onVerticalDragEnd,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: rx.surface,
+                    borderRadius: const BorderRadius.vertical(
+                      bottom: Radius.circular(28),
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        'No events on ${DateFormat('EEE, MMM d').format(cal.selectedDate)}',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          color: rx.textSecondary,
+                    boxShadow: isDark
+                        ? null
+                        : [
+                            BoxShadow(
+                              color: rx.shadow,
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                  ),
+                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: const [
+                          'SUN',
+                          'MON',
+                          'TUE',
+                          'WED',
+                          'THU',
+                          'FRI',
+                          'SAT',
+                        ]
+                            .map(
+                              (d) => Expanded(
+                                child: Center(
+                                  child: Text(
+                                    d,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing: 0.4,
+                                      color: rx.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                      const SizedBox(height: 8),
+                      AnimatedBuilder(
+                        animation: _expandCtrl,
+                        builder: (context, _) {
+                          final t =
+                              Curves.easeOutCubic.transform(_expandCtrl.value);
+                          final rowHeight = collapsedCellHeight +
+                              (expandedCellHeight - collapsedCellHeight) * t;
+                          final dotOpacity = (1.0 - t * 3.0).clamp(0.0, 1.0);
+                          final chipsOpacity =
+                              ((t - 0.12) / 0.88).clamp(0.0, 1.0);
+
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (var r = 0; r < weeks.length; r++)
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    bottom: r == weeks.length - 1 ? 0 : 4,
+                                  ),
+                                  child: SizedBox(
+                                    height: rowHeight,
+                                    child: Row(
+                                      children: [
+                                        for (final cell in weeks[r])
+                                          Expanded(
+                                            child: _SmoothMonthDayCell(
+                                              dayNumber: cell.day.day,
+                                              inMonth: cell.inMonth,
+                                              isToday: cell.isToday,
+                                              isSelected: cell.isSelected,
+                                              isWeekend: cell.isWeekend,
+                                              events: cell.events,
+                                              t: t,
+                                              dotOpacity: dotOpacity,
+                                              chipsOpacity: chipsOpacity,
+                                              expandedHeight:
+                                                  expandedCellHeight,
+                                              maxSlots: maxSlots,
+                                              onTap: () {
+                                                if (cell.isSelected &&
+                                                    _expandCtrl.value > 0.5) {
+                                                  _expandCtrl.animateTo(
+                                                    0.0,
+                                                    duration: const Duration(
+                                                        milliseconds: 260),
+                                                    curve: Curves.easeOutCubic,
+                                                  );
+                                                } else {
+                                                  widget.onSelectDate(cell.day);
+                                                }
+                                              },
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 6),
+                      AnimatedBuilder(
+                        animation: _expandCtrl,
+                        builder: (context, _) {
+                          final expanded = _expandCtrl.value > 0.5;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: _toggleExpanded,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 5,
+                              ),
+                              child: Container(
+                                width: 38,
+                                height: 4,
+                                decoration: BoxDecoration(
+                                  color: expanded
+                                      ? rx.accent.withValues(alpha: 0.55)
+                                      : rx.border,
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _SmoothMonthDayCell extends StatelessWidget {
+  final int dayNumber;
+  final bool inMonth;
+  final bool isToday;
+  final bool isSelected;
+  final bool isWeekend;
+  final List<CalendarEventItem> events;
+  final double t;
+  final double dotOpacity;
+  final double chipsOpacity;
+  final double expandedHeight;
+  final int maxSlots;
+  final VoidCallback onTap;
+
+  const _SmoothMonthDayCell({
+    required this.dayNumber,
+    required this.inMonth,
+    required this.isToday,
+    required this.isSelected,
+    required this.isWeekend,
+    required this.events,
+    required this.t,
+    required this.dotOpacity,
+    required this.chipsOpacity,
+    required this.expandedHeight,
+    required this.maxSlots,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    final Color numColor;
+    if (isToday) {
+      numColor = rx.onAccent;
+    } else if (!inMonth) {
+      numColor = rx.textMuted.withValues(alpha: 0.42);
+    } else if (isWeekend) {
+      numColor = rx.accent;
+    } else {
+      numColor = rx.textPrimary;
+    }
+
+    final showOverflowCount = maxSlots >= 2 && events.length > maxSlots;
+    final visibleCount = showOverflowCount
+        ? math.max(1, maxSlots - 1)
+        : math.min(maxSlots, events.length);
+
+    final badgeW = 40.0 - 14.0 * t;
+    final badgeH = 34.0 - 11.0 * t;
+    final badgeRadius = 11.0 - 4.0 * t;
+    final fontSize = 15.5 - 2.0 * t;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 1.5),
+      child: ClipRect(
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: onTap,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Expanded cell outline
+                if (!isToday && isSelected && t > 0.35)
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: rx.accent.withValues(alpha: t * 0.9),
+                          width: 1.3,
                         ),
                       ),
                     ),
-                    TextButton(
-                      onPressed: () =>
-                          openCreateEventInGoogleCalendar(cal.selectedDate),
-                      child: const Text('Add'),
+                  ),
+
+                // Date numeral badge (morphs cleanly from compact squircle to top header)
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: Padding(
+                    padding: EdgeInsets.only(top: 3.0 * (1.0 - t) + 2.0),
+                    child: Container(
+                      width: badgeW,
+                      height: badgeH,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: isToday ? rx.accent : Colors.transparent,
+                        borderRadius: BorderRadius.circular(badgeRadius),
+                        border: !isToday && isSelected && t <= 0.35
+                            ? Border.all(
+                                color: rx.accent,
+                                width: 1.5,
+                              )
+                            : null,
+                      ),
+                      child: Text(
+                        '$dayNumber',
+                        style: TextStyle(
+                          fontFamily: AppTheme.headerFont,
+                          fontSize: fontSize,
+                          fontWeight: isToday || isSelected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: numColor,
+                          height: 1.0,
+                        ),
+                      ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                children: [
-                  for (var i = 0; i < selectedEvents.length; i++) ...[
-                    if (i > 0) const SizedBox(height: 10),
-                    _OneUiFloatingEventCard(
-                      event: selectedEvents[i],
-                      now: now,
+
+                // Compact indicator dot (fades smoothly out when pulling down)
+                if (events.isNotEmpty && dotOpacity > 0.01)
+                  Positioned(
+                    bottom: 4,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Opacity(
+                        opacity: dotOpacity,
+                        child: Container(
+                          width: 4,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: isToday
+                                ? rx.onAccent.withValues(alpha: 0.85)
+                                : (inMonth
+                                    ? rx.textMuted.withValues(alpha: 0.65)
+                                    : rx.textMuted.withValues(alpha: 0.25)),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
                     ),
-                  ],
-                ],
-              ),
+                  ),
+
+                // Top-to-bottom clipped event chips (fixed inner height -> zero relayout)
+                if (events.isNotEmpty && chipsOpacity > 0.01)
+                  Positioned(
+                    top: 27,
+                    left: 2,
+                    right: 2,
+                    bottom: 2,
+                    child: ClipRect(
+                      child: OverflowBox(
+                        alignment: Alignment.topCenter,
+                        minHeight: 0,
+                        maxHeight: expandedHeight,
+                        child: Opacity(
+                          opacity: chipsOpacity,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (var i = 0; i < visibleCount; i++)
+                                Container(
+                                  width: double.infinity,
+                                  height: 14,
+                                  margin: const EdgeInsets.only(bottom: 2),
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 3),
+                                  alignment: Alignment.centerLeft,
+                                  decoration: BoxDecoration(
+                                    color: eventAccentColor(context, events[i])
+                                        .withValues(
+                                            alpha: inMonth ? 0.16 : 0.08),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Text(
+                                    events[i].title,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 8.5,
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.0,
+                                      color: inMonth
+                                          ? eventAccentColor(context, events[i])
+                                          : rx.textMuted,
+                                    ),
+                                  ),
+                                ),
+                              if (showOverflowCount)
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(left: 2),
+                                    child: Text(
+                                      '+${events.length - visibleCount}',
+                                      style: TextStyle(
+                                        fontSize: 8.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: rx.textMuted,
+                                        height: 1.0,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
-        ],
+          ),
+        ),
       ),
     );
   }
@@ -1284,13 +1654,12 @@ class _OneUiFloatingEventCard extends StatelessWidget {
 // 3. Week View (Matching Top Sheet Strip + Clean Floating Cards)
 // =============================================================================
 
-class _WeekSheetView extends StatelessWidget {
+class _WeekSheetView extends StatefulWidget {
   final CalendarState cal;
   final DateTime now;
   final DateTime today;
   final ValueChanged<DateTime> onSelectDate;
   final ValueChanged<int> onStepWeek;
-  final Future<void> Function() onRefresh;
   final ValueChanged<DateTime> onOpenDay;
 
   const _WeekSheetView({
@@ -1299,9 +1668,44 @@ class _WeekSheetView extends StatelessWidget {
     required this.today,
     required this.onSelectDate,
     required this.onStepWeek,
-    required this.onRefresh,
     required this.onOpenDay,
   });
+
+  @override
+  State<_WeekSheetView> createState() => _WeekSheetViewState();
+}
+
+class _WeekSheetViewState extends State<_WeekSheetView> {
+  final List<GlobalKey> _dayKeys = List.generate(7, (_) => GlobalKey());
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToSelectedDay());
+  }
+
+  @override
+  void didUpdateWidget(covariant _WeekSheetView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cal.selectedDate != widget.cal.selectedDate) {
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _scrollToSelectedDay());
+    }
+  }
+
+  void _scrollToSelectedDay() {
+    final idx = widget.cal.selectedDate.weekday % 7;
+    if (idx < 0 || idx >= _dayKeys.length) return;
+    final ctx = _dayKeys[idx].currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+        alignment: 0.0,
+      );
+    }
+  }
 
   bool _sameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
@@ -1309,6 +1713,7 @@ class _WeekSheetView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rx = context.rx;
+    final cal = widget.cal;
     final weekStart =
         cal.selectedDate.subtract(Duration(days: cal.selectedDate.weekday % 7));
     final weekDays = List.generate(7, (i) => weekStart.add(Duration(days: i)));
@@ -1318,8 +1723,8 @@ class _WeekSheetView extends StatelessWidget {
         GestureDetector(
           onHorizontalDragEnd: (details) {
             final v = details.primaryVelocity ?? 0;
-            if (v > 250) onStepWeek(-1);
-            if (v < -250) onStepWeek(1);
+            if (v > 250) widget.onStepWeek(-1);
+            if (v < -250) widget.onStepWeek(1);
           },
           child: Container(
             decoration: BoxDecoration(
@@ -1370,7 +1775,7 @@ class _WeekSheetView extends StatelessWidget {
                 const SizedBox(height: 10),
                 Row(
                   children: weekDays.map((day) {
-                    final isToday = _sameDay(day, today);
+                    final isToday = _sameDay(day, widget.today);
                     final isSelected = _sameDay(day, cal.selectedDate);
                     final isWeekend = day.weekday == DateTime.sunday ||
                         day.weekday == DateTime.saturday;
@@ -1388,7 +1793,7 @@ class _WeekSheetView extends StatelessWidget {
                                 ? rx.onAccent.withValues(alpha: 0.85)
                                 : rx.textMuted.withValues(alpha: 0.65))
                             : null,
-                        onTap: () => onSelectDate(day),
+                        onTap: () => widget.onSelectDate(day),
                       ),
                     );
                   }).toList(),
@@ -1398,99 +1803,111 @@ class _WeekSheetView extends StatelessWidget {
           ),
         ),
         Expanded(
-          child: RefreshIndicator(
-            onRefresh: onRefresh,
-            color: rx.accent,
-            child: ListView.builder(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                14,
-                16,
-                110 + MediaQuery.of(context).padding.bottom,
-              ),
-              itemCount: weekDays.length,
-              itemBuilder: (context, idx) {
-                final day = weekDays[idx];
-                final dayEvents = cal.eventsForDate(day);
-                final isToday = _sameDay(day, today);
-                final isSelected = _sameDay(day, cal.selectedDate);
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              14,
+              16,
+              110 + MediaQuery.of(context).padding.bottom,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var idx = 0; idx < weekDays.length; idx++)
+                  Builder(builder: (context) {
+                    final day = weekDays[idx];
+                    final dayEvents = cal.eventsForDate(day);
+                    final isToday = _sameDay(day, widget.today);
+                    final isSelected = _sameDay(day, cal.selectedDate);
 
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () => onOpenDay(day),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 4,
-                          ),
-                          child: Row(
-                            children: [
-                              Text(
-                                isToday
-                                    ? 'Today • ${DateFormat('EEE, MMM d').format(day)}'
-                                    : DateFormat('EEEE, MMM d').format(day),
-                                style: TextStyle(
-                                  fontFamily: AppTheme.headerFont,
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: isToday || isSelected
-                                      ? rx.accent
-                                      : rx.textPrimary,
-                                ),
+                    return Padding(
+                      key: _dayKeys[idx],
+                      padding: const EdgeInsets.only(bottom: 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => widget.onOpenDay(day),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 4,
                               ),
-                              const Spacer(),
-                              Text(
-                                dayEvents.isEmpty
-                                    ? 'Free'
-                                    : '${dayEvents.length} event${dayEvents.length == 1 ? '' : 's'}',
+                              child: Row(
+                                children: [
+                                  Text(
+                                    isToday
+                                        ? 'Today • ${DateFormat('EEE, MMM d').format(day)}'
+                                        : DateFormat('EEEE, MMM d').format(day),
+                                    style: TextStyle(
+                                      fontFamily: AppTheme.headerFont,
+                                      fontSize: 14.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: isSelected
+                                          ? rx.accent
+                                          : (isToday
+                                              ? rx.accent
+                                                  .withValues(alpha: 0.78)
+                                              : rx.textPrimary),
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  Text(
+                                    dayEvents.isEmpty
+                                        ? 'Free'
+                                        : '${dayEvents.length} event${dayEvents.length == 1 ? '' : 's'}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: rx.textMuted,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 2),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 16,
+                                    color: rx.textMuted,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          if (dayEvents.isEmpty)
+                            OneUiCard(
+                              onTap: () => openCreateEventInGoogleCalendar(day),
+                              border: isSelected
+                                  ? BorderSide(
+                                      color: rx.accent.withValues(alpha: 0.35),
+                                    )
+                                  : null,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 12,
+                              ),
+                              child: Text(
+                                'No scheduled events',
                                 style: TextStyle(
-                                  fontSize: 12,
+                                  fontSize: 12.5,
                                   color: rx.textMuted,
                                 ),
                               ),
-                              const SizedBox(width: 2),
-                              Icon(
-                                Icons.chevron_right_rounded,
-                                size: 16,
-                                color: rx.textMuted,
+                            )
+                          else
+                            for (var eIdx = 0;
+                                eIdx < dayEvents.length;
+                                eIdx++) ...[
+                              if (eIdx > 0) const SizedBox(height: 8),
+                              _OneUiFloatingEventCard(
+                                event: dayEvents[eIdx],
+                                now: widget.now,
                               ),
                             ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      if (dayEvents.isEmpty)
-                        OneUiCard(
-                          onTap: () => openCreateEventInGoogleCalendar(day),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 12,
-                          ),
-                          child: Text(
-                            'No scheduled events',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: rx.textMuted,
-                            ),
-                          ),
-                        )
-                      else
-                        for (var eIdx = 0; eIdx < dayEvents.length; eIdx++) ...[
-                          if (eIdx > 0) const SizedBox(height: 8),
-                          _OneUiFloatingEventCard(
-                            event: dayEvents[eIdx],
-                            now: now,
-                          ),
                         ],
-                    ],
-                  ),
-                );
-              },
+                      ),
+                    );
+                  }),
+              ],
             ),
           ),
         ),
@@ -1510,7 +1927,6 @@ class _DayHeroView extends StatelessWidget {
   final bool showTimeline;
   final VoidCallback onToggleTimeline;
   final ValueChanged<int> onStepDay;
-  final Future<void> Function() onRefresh;
 
   const _DayHeroView({
     required this.cal,
@@ -1519,17 +1935,34 @@ class _DayHeroView extends StatelessWidget {
     required this.showTimeline,
     required this.onToggleTimeline,
     required this.onStepDay,
-    required this.onRefresh,
   });
+
+  static const List<String> _dayHeroAssets = <String>[
+    'assets/images/calendar_day_hero.jpg',
+    'assets/images/calendar_day_hero_1.jpg',
+    'assets/images/calendar_day_hero_2.jpg',
+    'assets/images/calendar_day_hero_3.jpg',
+    'assets/images/calendar_day_hero_4.jpg',
+    'assets/images/calendar_day_hero_5.jpg',
+    'assets/images/calendar_day_hero_6.jpg',
+    'assets/images/calendar_day_hero_7.jpg',
+  ];
 
   bool _sameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
+
+  String _heroAssetForDate(DateTime date) {
+    final normalized = DateTime(date.year, date.month, date.day);
+    final idx = normalized.difference(DateTime(2024, 1, 1)).inDays.abs();
+    return _dayHeroAssets[idx % _dayHeroAssets.length];
+  }
 
   @override
   Widget build(BuildContext context) {
     final rx = context.rx;
     final selected = cal.selectedDate;
     final dayEvents = cal.eventsForDate(selected);
+    final heroAsset = _heroAssetForDate(selected);
     final heroHeight = math.max(
       280.0,
       math.min(430.0, MediaQuery.of(context).size.height * 0.50),
@@ -1595,22 +2028,19 @@ class _DayHeroView extends StatelessWidget {
       );
     }
 
-    return RefreshIndicator(
-      onRefresh: onRefresh,
-      color: rx.accent,
-      child: GestureDetector(
-        onHorizontalDragEnd: (details) {
-          final v = details.primaryVelocity ?? 0;
-          if (v > 250) onStepDay(-1);
-          if (v < -250) onStepDay(1);
-        },
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            16,
-            6,
-            16,
-            110 + MediaQuery.of(context).padding.bottom,
-          ),
+    return GestureDetector(
+      onHorizontalDragEnd: (details) {
+        final v = details.primaryVelocity ?? 0;
+        if (v > 250) onStepDay(-1);
+        if (v < -250) onStepDay(1);
+      },
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(
+          16,
+          6,
+          16,
+          110 + MediaQuery.of(context).padding.bottom,
+        ),
           children: [
             // Scenic Day Hero Card matching Screenshot 3
             ClipRRect(
@@ -1621,9 +2051,15 @@ class _DayHeroView extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    Image.asset(
-                      'assets/images/calendar_day_hero.jpg',
-                      fit: BoxFit.cover,
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 280),
+                      child: Image.asset(
+                        heroAsset,
+                        key: ValueKey(heroAsset),
+                        fit: BoxFit.cover,
+                        width: double.infinity,
+                        height: double.infinity,
+                      ),
                     ),
                     DecoratedBox(
                       decoration: BoxDecoration(
@@ -1671,13 +2107,20 @@ class _DayHeroView extends StatelessWidget {
                           const SizedBox(height: 2),
                           Text(
                             '${selected.day}',
-                            style: const TextStyle(
-                              fontFamily: AppTheme.headerFont,
-                              fontSize: 54,
+                            style: TextStyle(
+                              fontFamily: 'serif',
+                              fontSize: 64,
                               fontWeight: FontWeight.w700,
                               color: Colors.white,
-                              height: 1.0,
+                              height: 0.96,
                               letterSpacing: -1.5,
+                              shadows: [
+                                Shadow(
+                                  color: Colors.black.withValues(alpha: 0.28),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 3),
+                                ),
+                              ],
                             ),
                           ),
                           const Spacer(),
@@ -1770,7 +2213,6 @@ class _DayHeroView extends StatelessWidget {
             ],
           ],
         ),
-      ),
     );
   }
 }

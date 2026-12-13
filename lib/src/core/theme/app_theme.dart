@@ -323,6 +323,11 @@ class AppTheme {
       colorScheme: colorScheme,
       dividerColor: rx.border,
       extensions: [rx],
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+        },
+      ),
       appBarTheme: AppBarTheme(
         backgroundColor: rx.bg,
         elevation: 0,

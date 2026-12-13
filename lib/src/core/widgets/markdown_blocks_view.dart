@@ -1,31 +1,114 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/services/image_cache_service.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-class MarkdownBlocksView extends StatelessWidget {
+class MarkdownBlocksView extends StatefulWidget {
   final String content;
   final double baseFontSize;
+  final ValueChanged<String>? onLinkTap;
 
   const MarkdownBlocksView({
     super.key,
     required this.content,
     this.baseFontSize = 13,
+    this.onLinkTap,
   });
 
   @override
+  State<MarkdownBlocksView> createState() => _MarkdownBlocksViewState();
+}
+
+class _MarkdownBlocksViewState extends State<MarkdownBlocksView> {
+  late List<_MdBlock> _blocks;
+  late List<GlobalKey?> _headingKeys;
+  late Map<String, GlobalKey> _anchorMap;
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildParsedBlocks();
+  }
+
+  @override
+  void didUpdateWidget(MarkdownBlocksView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.content != widget.content) {
+      _rebuildParsedBlocks();
+    }
+  }
+
+  void _rebuildParsedBlocks() {
+    _blocks = _parseMarkdownBlocks(widget.content);
+    _headingKeys = List<GlobalKey?>.filled(_blocks.length, null);
+    _anchorMap = <String, GlobalKey>{};
+    for (var i = 0; i < _blocks.length; i++) {
+      final block = _blocks[i];
+      if (block.type == _MdBlockType.heading) {
+        final slug = _slugifyAnchor(block.text);
+        if (slug.isNotEmpty) {
+          final key = GlobalKey();
+          _headingKeys[i] = key;
+          _anchorMap.putIfAbsent(slug, () => key);
+        }
+      }
+    }
+  }
+
+  static String _slugifyAnchor(String raw) {
+    return raw
+        .toLowerCase()
+        .replaceAll(RegExp(r'\[([^\]]+)\]\([^)]+\)'), r'$1')
+        .replaceAll(RegExp(r'[`*_]'), '')
+        .replaceAll(RegExp(r'[^a-z0-9\s-]'), '')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), '-')
+        .replaceAll(RegExp(r'-+'), '-');
+  }
+
+  void _handleLink(String rawHref) {
+    final href = rawHref.trim();
+    if (href.isEmpty) return;
+
+    if (href.startsWith('#')) {
+      final slug = _slugifyAnchor(href.substring(1));
+      final targetCtx = _anchorMap[slug]?.currentContext;
+      if (targetCtx != null) {
+        Scrollable.ensureVisible(
+          targetCtx,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+          alignment: 0.08,
+        );
+        return;
+      }
+    }
+
+    if (widget.onLinkTap != null) {
+      widget.onLinkTap!(href);
+      return;
+    }
+
+    _launchExternalLink(context, href);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final blocks = _parseMarkdownBlocks(content);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final block in blocks) _renderBlock(context, block),
+        for (var i = 0; i < _blocks.length; i++)
+          _renderBlock(context, _blocks[i], _headingKeys[i]),
       ],
     );
   }
 
-  Widget _renderBlock(BuildContext context, _MdBlock block) {
+  Widget _renderBlock(
+      BuildContext context, _MdBlock block, GlobalKey? headingKey) {
     final rx = context.rx;
+    final baseFontSize = widget.baseFontSize;
     switch (block.type) {
       case _MdBlockType.heading:
         final size = switch (block.level) {
@@ -35,10 +118,12 @@ class MarkdownBlocksView extends StatelessWidget {
           _ => baseFontSize + 0.5,
         };
         return Padding(
+          key: headingKey,
           padding: const EdgeInsets.only(top: 10, bottom: 6),
-          child: Text(
+          child: _RichInlineText(
             block.text,
-            style: AppTheme.headerStyle(fontSize: size, color: rx.textPrimary),
+            baseStyle: AppTheme.headerStyle(fontSize: size, color: rx.textPrimary),
+            onLinkTap: _handleLink,
           ),
         );
       case _MdBlockType.divider:
@@ -107,6 +192,7 @@ class MarkdownBlocksView extends StatelessWidget {
                   height: 1.5,
                   color: rx.textPrimary,
                 ),
+                onLinkTap: _handleLink,
               ),
             ),
           ),
@@ -220,6 +306,7 @@ class MarkdownBlocksView extends StatelessWidget {
                             height: 1.5,
                             color: rx.textSecondary,
                           ),
+                          onLinkTap: _handleLink,
                         ),
                       ),
                     ],
@@ -254,13 +341,14 @@ class MarkdownBlocksView extends StatelessWidget {
                           (h) => Padding(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 9),
-                            child: Text(
+                            child: _RichInlineText(
                               h,
-                              style: TextStyle(
+                              baseStyle: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
                                 color: rx.textPrimary,
                               ),
+                              onLinkTap: _handleLink,
                             ),
                           ),
                         )
@@ -273,12 +361,13 @@ class MarkdownBlocksView extends StatelessWidget {
                           Padding(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 8),
-                            child: Text(
+                            child: _RichInlineText(
                               c < r.length ? r[c] : '',
-                              style: TextStyle(
+                              baseStyle: TextStyle(
                                 fontSize: 12,
                                 color: rx.textSecondary,
                               ),
+                              onLinkTap: _handleLink,
                             ),
                           ),
                       ],
@@ -298,57 +387,185 @@ class MarkdownBlocksView extends StatelessWidget {
               height: 1.55,
               color: rx.textSecondary,
             ),
+            onLinkTap: _handleLink,
           ),
         );
     }
   }
 }
 
-class _RichInlineText extends StatelessWidget {
+Future<void> _launchExternalLink(BuildContext context, String rawHref) async {
+  var normalized = rawHref.trim();
+  if (normalized.isEmpty) return;
+  if (normalized.startsWith('www.')) {
+    normalized = 'https://$normalized';
+  }
+  final uri = Uri.tryParse(normalized);
+  if (uri == null) return;
+  var opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+  if (!opened) {
+    opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
+  }
+  if (!opened && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not open $normalized')),
+    );
+  }
+}
+
+class _RichInlineText extends StatefulWidget {
   final String text;
   final TextStyle baseStyle;
+  final ValueChanged<String>? onLinkTap;
 
-  const _RichInlineText(this.text, {required this.baseStyle});
+  const _RichInlineText(
+    this.text, {
+    required this.baseStyle,
+    this.onLinkTap,
+  });
+
+  @override
+  State<_RichInlineText> createState() => _RichInlineTextState();
+}
+
+class _RichInlineTextState extends State<_RichInlineText> {
+  final List<TapGestureRecognizer> _recognizers = <TapGestureRecognizer>[];
+
+  static final RegExp _tokenRe = RegExp(
+    r'`([^`]+)`'
+    r'|\[\[([^\]|]+)(?:\|([^\]]+))?\]\]'
+    r'|\[([^\]]+)\]\(([^)]+)\)'
+    r'|\*\*([^*]+)\*\*'
+    r'|<((?:https?|mailto):[^\s>]+)>'
+    r'|((?:https?:\/\/|www\.)[^\s<>"'
+    "'"
+    r'`{}\[\]|\\^]+)',
+  );
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  void _disposeRecognizers() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  TapGestureRecognizer _createRecognizer(String href) {
+    final recognizer = TapGestureRecognizer()
+      ..onTap = () {
+        final handler = widget.onLinkTap;
+        if (handler != null) {
+          handler(href);
+        } else {
+          _launchExternalLink(context, href);
+        }
+      };
+    _recognizers.add(recognizer);
+    return recognizer;
+  }
+
+  ({String url, String trailing}) _splitBareUrl(String raw) {
+    var end = raw.length;
+    while (end > 0 && '.,;:!?]\'">'.contains(raw[end - 1])) {
+      end--;
+    }
+    // Trim unmatched closing parentheses while preserving Wikipedia-style balanced parens.
+    while (end > 0 && raw[end - 1] == ')') {
+      final slice = raw.substring(0, end);
+      final opens = '('.allMatches(slice).length;
+      final closes = ')'.allMatches(slice).length;
+      if (closes > opens) {
+        end--;
+      } else {
+        break;
+      }
+    }
+    return (url: raw.substring(0, end), trailing: raw.substring(end));
+  }
+
+  TextSpan _buildLinkSpan(
+    RexonColors rx, {
+    required String label,
+    required String href,
+  }) {
+    final cleanedLabel = label.startsWith('**') && label.endsWith('**') && label.length > 4
+        ? label.substring(2, label.length - 2)
+        : label;
+    return TextSpan(
+      text: cleanedLabel,
+      recognizer: _createRecognizer(href),
+      style: widget.baseStyle.copyWith(
+        color: rx.accent,
+        fontWeight: FontWeight.w600,
+        decoration: TextDecoration.underline,
+        decorationColor: rx.accent.withValues(alpha: 0.75),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    _disposeRecognizers();
     final rx = context.rx;
     final spans = <InlineSpan>[];
-    final tokenRe = RegExp(r'(\*\*[^*]+\*\*|`[^`]+`|\[([^\]]+)\]\(([^)]+)\))');
+    final text = widget.text;
     var idx = 0;
 
-    for (final m in tokenRe.allMatches(text)) {
+    for (final m in _tokenRe.allMatches(text)) {
       if (m.start > idx) {
         spans.add(TextSpan(text: text.substring(idx, m.start)));
       }
-      final full = m.group(0)!;
-      if (full.startsWith('**') && full.endsWith('**')) {
+      if (m.group(1) != null) {
+        // Inline `code`
         spans.add(TextSpan(
-          text: full.substring(2, full.length - 2),
-          style: baseStyle.copyWith(
-            fontWeight: FontWeight.w700,
-            color: rx.textPrimary,
-          ),
-        ));
-      } else if (full.startsWith('`') && full.endsWith('`')) {
-        spans.add(TextSpan(
-          text: ' ${full.substring(1, full.length - 1)} ',
-          style: baseStyle.copyWith(
+          text: ' ${m.group(1)} ',
+          style: widget.baseStyle.copyWith(
             fontFamily: AppTheme.monoFont,
-            fontSize: (baseStyle.fontSize ?? 13) - 1,
+            fontSize: (widget.baseStyle.fontSize ?? 13) - 1,
             backgroundColor: rx.card,
             color: rx.textPrimary,
           ),
         ));
       } else if (m.group(2) != null) {
+        // Wiki-style backlink [[slug]] or [[slug|Label]]
+        final target = m.group(2)!.trim();
+        final label = (m.group(3) ?? target).trim();
+        spans.add(_buildLinkSpan(rx, label: label, href: 'blogs://$target'));
+      } else if (m.group(4) != null && m.group(5) != null) {
+        // Markdown link [label](href)
+        spans.add(_buildLinkSpan(
+          rx,
+          label: m.group(4)!,
+          href: m.group(5)!.trim(),
+        ));
+      } else if (m.group(6) != null) {
+        // Bold **text**
         spans.add(TextSpan(
-          text: m.group(2),
-          style: baseStyle.copyWith(
-            color: rx.accent,
-            decoration: TextDecoration.underline,
-            decorationColor: rx.accent,
+          text: m.group(6),
+          style: widget.baseStyle.copyWith(
+            fontWeight: FontWeight.w700,
+            color: rx.textPrimary,
           ),
         ));
+      } else if (m.group(7) != null) {
+        // Angle-bracket URL <https://...>
+        final href = m.group(7)!.trim();
+        spans.add(_buildLinkSpan(rx, label: href, href: href));
+      } else if (m.group(8) != null) {
+        // Bare URL https://... or www....
+        final split = _splitBareUrl(m.group(8)!);
+        if (split.url.isNotEmpty) {
+          final href = split.url.startsWith('www.') ? 'https://${split.url}' : split.url;
+          spans.add(_buildLinkSpan(rx, label: split.url, href: href));
+        }
+        if (split.trailing.isNotEmpty) {
+          spans.add(TextSpan(text: split.trailing));
+        }
       }
       idx = m.end;
     }
@@ -357,7 +574,7 @@ class _RichInlineText extends StatelessWidget {
       spans.add(TextSpan(text: text.substring(idx)));
     }
 
-    return Text.rich(TextSpan(style: baseStyle, children: spans));
+    return Text.rich(TextSpan(style: widget.baseStyle, children: spans));
   }
 }
 

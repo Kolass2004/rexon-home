@@ -1,6 +1,10 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/services/image_cache_service.dart';
+import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/core/utils/formatters.dart';
+import 'package:rexon_home/src/core/widgets/markdown_blocks_view.dart';
 import 'package:rexon_home/src/features/blogs/models/blog_models.dart';
 import 'package:rexon_home/src/features/cloud/models/cloud_models.dart';
 import 'package:rexon_home/src/features/hermes/models/hermes_models.dart';
@@ -272,5 +276,62 @@ void main() {
     expect(decoded.hourly[1].isOnDate(tomorrow), isTrue);
     expect(decoded.hourly[1].condition, 'Rain');
     expect(decoded.hourly[1].precipitationProbability, 40);
+  });
+
+  test('AppTheme configures FadeForwardsPageTransitionsBuilder on Android', () {
+    expect(
+      AppTheme.lightTheme.pageTransitionsTheme.builders[TargetPlatform.android],
+      isA<FadeForwardsPageTransitionsBuilder>(),
+    );
+    expect(
+      AppTheme.darkTheme.pageTransitionsTheme.builders[TargetPlatform.android],
+      isA<FadeForwardsPageTransitionsBuilder>(),
+    );
+  });
+
+  testWidgets('MarkdownBlocksView activates markdown, wiki, and bare URL links',
+      (tester) async {
+    final tapped = <String>[];
+    const sample = '''
+Read [Part 1](/blogs/ccna-day-1) or [[ccna-day-2|Day 2]] or [[ccna-day-3]].
+See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia.org/wiki/Subnet_(disambiguation)).
+
+| Ref | Link |
+| --- | --- |
+| Docs | www.rexonspace.in/blogs/ccna-day-4 |
+''';
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: MarkdownBlocksView(
+              content: sample,
+              onLinkTap: tapped.add,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final richTexts = tester.widgetList<RichText>(find.byType(RichText));
+    for (final rt in richTexts) {
+      rt.text.visitChildren((span) {
+        if (span is TextSpan && span.recognizer is TapGestureRecognizer) {
+          (span.recognizer! as TapGestureRecognizer).onTap?.call();
+        }
+        return true;
+      });
+    }
+
+    expect(tapped, [
+      '/blogs/ccna-day-1',
+      'blogs://ccna-day-2',
+      'blogs://ccna-day-3',
+      'https://www.rfc-editor.org/rfc/rfc950.html',
+      'https://en.wikipedia.org/wiki/Subnet_(disambiguation)',
+      'https://www.rexonspace.in/blogs/ccna-day-4',
+    ]);
   });
 }

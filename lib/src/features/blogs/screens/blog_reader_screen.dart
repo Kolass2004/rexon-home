@@ -1,10 +1,12 @@
 import 'dart:math' as math;
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/services/image_cache_service.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/core/widgets/markdown_blocks_view.dart';
 import 'package:rexon_home/src/features/blogs/models/blog_models.dart';
+import 'package:rexon_home/src/features/blogs/providers/blogs_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 String formatBlogBadgeLabel(String raw) {
@@ -45,7 +47,7 @@ String formatBlogReadTime(String raw) {
   return lower;
 }
 
-class BlogReaderScreen extends StatefulWidget {
+class BlogReaderScreen extends ConsumerStatefulWidget {
   final BlogPostItem post;
   final BlogPostItem? nextPost;
 
@@ -56,10 +58,10 @@ class BlogReaderScreen extends StatefulWidget {
   });
 
   @override
-  State<BlogReaderScreen> createState() => _BlogReaderScreenState();
+  ConsumerState<BlogReaderScreen> createState() => _BlogReaderScreenState();
 }
 
-class _BlogReaderScreenState extends State<BlogReaderScreen> {
+class _BlogReaderScreenState extends ConsumerState<BlogReaderScreen> {
   final ScrollController _scroll = ScrollController();
   double _progress = 0.0;
   bool _showBarTitle = false;
@@ -77,6 +79,140 @@ class _BlogReaderScreenState extends State<BlogReaderScreen> {
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     super.dispose();
+  }
+
+  static String _slugify(String value) {
+    return value
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+  }
+
+  static String? _extractInternalBlogTarget(String rawHref) {
+    final trimmed = rawHref.trim();
+    if (trimmed.startsWith('blogs://')) {
+      final target = Uri.decodeComponent(trimmed.substring('blogs://'.length))
+          .split('#')
+          .first
+          .split('?')
+          .first
+          .replaceAll(RegExp(r'^/+|/+$'), '');
+      return target.isEmpty ? null : target;
+    }
+
+    final normalized =
+        trimmed.startsWith('rexonspace.in/') ? 'https://$trimmed' : trimmed;
+    final uri = Uri.tryParse(normalized);
+    if (uri == null) return null;
+
+    final isRexonHost = uri.host.isEmpty ||
+        uri.host == 'rexonspace.in' ||
+        uri.host == 'www.rexonspace.in';
+    if (!isRexonHost) return null;
+
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (segments.length >= 2 && segments.first.toLowerCase() == 'blogs') {
+      return Uri.decodeComponent(segments[1]);
+    }
+    return null;
+  }
+
+  Future<void> _handleMarkdownLink(String rawHref) async {
+    final href = rawHref.trim();
+    if (href.isEmpty) return;
+
+    final internalTarget = _extractInternalBlogTarget(href);
+    if (internalTarget != null) {
+      await _openInternalBlog(internalTarget);
+      return;
+    }
+
+    if (href.startsWith('#')) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Section anchor not found in this post')),
+      );
+      return;
+    }
+
+    final resolved =
+        href.startsWith('/') ? 'https://www.rexonspace.in$href' : href;
+    await _launchExternalUrl(resolved);
+  }
+
+  Future<void> _openInternalBlog(String target) async {
+    var posts = ref.read(blogsProvider).posts;
+    if (posts.isEmpty) {
+      await ref.read(blogsProvider.notifier).fetchBlogs();
+      if (!mounted) return;
+      posts = ref.read(blogsProvider).posts;
+    }
+
+    final lowerTarget = target.toLowerCase();
+    final slugTarget = _slugify(target);
+    BlogPostItem? matched;
+    var matchedIndex = -1;
+
+    for (var i = 0; i < posts.length; i++) {
+      final candidate = posts[i];
+      if (candidate.slug.toLowerCase() == lowerTarget ||
+          candidate.id.toLowerCase() == lowerTarget ||
+          (slugTarget.isNotEmpty &&
+              (_slugify(candidate.slug) == slugTarget ||
+                  _slugify(candidate.title) == slugTarget))) {
+        matched = candidate;
+        matchedIndex = i;
+        break;
+      }
+    }
+
+    if (matched == null) {
+      final safeSlug = slugTarget.isNotEmpty
+          ? slugTarget
+          : Uri.encodeComponent(target);
+      await _launchExternalUrl('https://www.rexonspace.in/blogs/$safeSlug');
+      return;
+    }
+
+    if (matched.slug == widget.post.slug && matched.id == widget.post.id) {
+      if (_scroll.hasClients) {
+        await _scroll.animateTo(
+          0,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      return;
+    }
+
+    final nextPost =
+        matchedIndex + 1 < posts.length ? posts[matchedIndex + 1] : null;
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => BlogReaderScreen(
+          post: matched!,
+          nextPost: nextPost,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _launchExternalUrl(String rawUrl) async {
+    final normalized =
+        rawUrl.startsWith('www.') ? 'https://$rawUrl' : rawUrl.trim();
+    final uri = Uri.tryParse(normalized);
+    if (uri == null) return;
+
+    var opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!opened) {
+      opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
+    }
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not open $normalized')),
+      );
+    }
   }
 
   void _onScroll() {
@@ -502,6 +638,7 @@ class _BlogReaderScreenState extends State<BlogReaderScreen> {
                   child: MarkdownBlocksView(
                     content: post.content,
                     baseFontSize: _fontSize,
+                    onLinkTap: _handleMarkdownLink,
                   ),
                 ),
                 if (post.tags.isNotEmpty) ...[

@@ -12,8 +12,11 @@ enum CalendarViewMode { year, month, week, day }
 
 class CalendarState {
   final CalendarViewMode viewMode;
-  final DateTime selectedDate;
+  final int focusedYear;
   final DateTime focusedMonth;
+  final DateTime monthSelectedDate;
+  final DateTime weekSelectedDate;
+  final DateTime daySelectedDate;
   final List<CalendarEventItem> events;
   final bool loading;
   final String? error;
@@ -23,8 +26,11 @@ class CalendarState {
 
   const CalendarState({
     this.viewMode = CalendarViewMode.month,
-    required this.selectedDate,
+    required this.focusedYear,
     required this.focusedMonth,
+    required this.monthSelectedDate,
+    required this.weekSelectedDate,
+    required this.daySelectedDate,
     this.events = const [],
     this.loading = false,
     this.error,
@@ -32,6 +38,13 @@ class CalendarState {
     this.loadedStart,
     this.loadedEnd,
   });
+
+  DateTime get activeDate => switch (viewMode) {
+        CalendarViewMode.year => DateTime(focusedYear, DateTime.now().month, 1),
+        CalendarViewMode.month => monthSelectedDate,
+        CalendarViewMode.week => weekSelectedDate,
+        CalendarViewMode.day => daySelectedDate,
+      };
 
   List<CalendarEventItem> eventsForDate(DateTime day) {
     final q = searchQuery.trim().toLowerCase();
@@ -58,8 +71,11 @@ class CalendarState {
 
   CalendarState copyWith({
     CalendarViewMode? viewMode,
-    DateTime? selectedDate,
+    int? focusedYear,
     DateTime? focusedMonth,
+    DateTime? monthSelectedDate,
+    DateTime? weekSelectedDate,
+    DateTime? daySelectedDate,
     List<CalendarEventItem>? events,
     bool? loading,
     String? error,
@@ -70,8 +86,11 @@ class CalendarState {
   }) {
     return CalendarState(
       viewMode: viewMode ?? this.viewMode,
-      selectedDate: selectedDate ?? this.selectedDate,
+      focusedYear: focusedYear ?? this.focusedYear,
       focusedMonth: focusedMonth ?? this.focusedMonth,
+      monthSelectedDate: monthSelectedDate ?? this.monthSelectedDate,
+      weekSelectedDate: weekSelectedDate ?? this.weekSelectedDate,
+      daySelectedDate: daySelectedDate ?? this.daySelectedDate,
       events: events ?? this.events,
       loading: loading ?? this.loading,
       error: clearError ? null : (error ?? this.error),
@@ -99,8 +118,11 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
   CalendarNotifier(this._ref)
       : super(
           CalendarState(
-            selectedDate: _dateOnly(DateTime.now()),
+            focusedYear: DateTime.now().year,
             focusedMonth: DateTime(DateTime.now().year, DateTime.now().month),
+            monthSelectedDate: _dateOnly(DateTime.now()),
+            weekSelectedDate: _dateOnly(DateTime.now()),
+            daySelectedDate: _dateOnly(DateTime.now()),
           ),
         ) {
     _bootstrap();
@@ -145,27 +167,55 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
     state = state.copyWith(searchQuery: query);
   }
 
-  void selectDate(DateTime date, {bool syncMonth = true}) {
+  void selectMonthDate(DateTime date) {
     final normalized = _dateOnly(date);
-    final nextMonth = syncMonth
-        ? DateTime(normalized.year, normalized.month)
-        : state.focusedMonth;
     state = state.copyWith(
-      selectedDate: normalized,
-      focusedMonth: nextMonth,
+      monthSelectedDate: normalized,
+      focusedMonth: DateTime(normalized.year, normalized.month),
     );
     unawaited(ensureRangeLoaded(normalized));
   }
 
+  void selectWeekDate(DateTime date) {
+    final normalized = _dateOnly(date);
+    state = state.copyWith(weekSelectedDate: normalized);
+    unawaited(ensureRangeLoaded(normalized));
+  }
+
+  void selectDayDate(DateTime date) {
+    final normalized = _dateOnly(date);
+    state = state.copyWith(daySelectedDate: normalized);
+    unawaited(ensureRangeLoaded(normalized));
+  }
+
+  void selectDateForActiveMode(DateTime date) {
+    final normalized = _dateOnly(date);
+    switch (state.viewMode) {
+      case CalendarViewMode.year:
+        state = state.copyWith(focusedYear: normalized.year);
+        unawaited(ensureRangeLoaded(normalized));
+      case CalendarViewMode.month:
+        selectMonthDate(normalized);
+      case CalendarViewMode.week:
+        selectWeekDate(normalized);
+      case CalendarViewMode.day:
+        selectDayDate(normalized);
+    }
+  }
+
   void openMonthInstant(int year, int month) {
     final targetMonth = DateTime(year, month, 1);
-    final keepSelected =
-        state.selectedDate.year == year && state.selectedDate.month == month;
-    final nextSelected = keepSelected ? state.selectedDate : targetMonth;
+    final today = _dateOnly(DateTime.now());
+    final nextSelected = (today.year == year && today.month == month)
+        ? today
+        : ((state.monthSelectedDate.year == year &&
+                state.monthSelectedDate.month == month)
+            ? state.monthSelectedDate
+            : targetMonth);
     state = state.copyWith(
       viewMode: CalendarViewMode.month,
       focusedMonth: targetMonth,
-      selectedDate: nextSelected,
+      monthSelectedDate: nextSelected,
     );
     unawaited(ensureRangeLoaded(targetMonth));
   }
@@ -174,27 +224,35 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
     final normalized = _dateOnly(date);
     state = state.copyWith(
       viewMode: CalendarViewMode.day,
-      focusedMonth: DateTime(normalized.year, normalized.month),
-      selectedDate: normalized,
+      daySelectedDate: normalized,
     );
     unawaited(ensureRangeLoaded(normalized));
   }
 
   void goToToday() {
     final today = _dateOnly(DateTime.now());
-    state = state.copyWith(
-      selectedDate: today,
-      focusedMonth: DateTime(today.year, today.month),
-    );
+    switch (state.viewMode) {
+      case CalendarViewMode.year:
+        state = state.copyWith(focusedYear: today.year);
+      case CalendarViewMode.month:
+        state = state.copyWith(
+          focusedMonth: DateTime(today.year, today.month),
+          monthSelectedDate: today,
+        );
+      case CalendarViewMode.week:
+        state = state.copyWith(weekSelectedDate: today);
+      case CalendarViewMode.day:
+        state = state.copyWith(daySelectedDate: today);
+    }
     unawaited(ensureRangeLoaded(today));
   }
 
   void stepPeriod(int delta) {
     switch (state.viewMode) {
       case CalendarViewMode.day:
-        selectDate(state.selectedDate.add(Duration(days: delta)));
+        selectDayDate(state.daySelectedDate.add(Duration(days: delta)));
       case CalendarViewMode.week:
-        selectDate(state.selectedDate.add(Duration(days: delta * 7)));
+        selectWeekDate(state.weekSelectedDate.add(Duration(days: delta * 7)));
       case CalendarViewMode.month:
         final nextMonth = DateTime(
           state.focusedMonth.year,
@@ -202,32 +260,23 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
           1,
         );
         final lastDay = DateTime(nextMonth.year, nextMonth.month + 1, 0).day;
-        final clampedDay = state.selectedDate.day.clamp(1, lastDay);
-        final nextSelected = DateTime(nextMonth.year, nextMonth.month, clampedDay);
+        final clampedDay = state.monthSelectedDate.day.clamp(1, lastDay);
+        final nextSelected =
+            DateTime(nextMonth.year, nextMonth.month, clampedDay);
         state = state.copyWith(
           focusedMonth: nextMonth,
-          selectedDate: nextSelected,
+          monthSelectedDate: nextSelected,
         );
         unawaited(ensureRangeLoaded(nextMonth));
       case CalendarViewMode.year:
-        final nextMonth = DateTime(
-          state.focusedMonth.year + delta,
-          state.focusedMonth.month,
-          1,
-        );
-        final lastDay = DateTime(nextMonth.year, nextMonth.month + 1, 0).day;
-        final clampedDay = state.selectedDate.day.clamp(1, lastDay);
-        final nextSelected = DateTime(nextMonth.year, nextMonth.month, clampedDay);
-        state = state.copyWith(
-          focusedMonth: nextMonth,
-          selectedDate: nextSelected,
-        );
-        unawaited(ensureRangeLoaded(nextMonth));
+        final nextYear = state.focusedYear + delta;
+        state = state.copyWith(focusedYear: nextYear);
+        unawaited(ensureRangeLoaded(DateTime(nextYear, 1, 1)));
     }
   }
 
   Future<void> refresh() async {
-    await ensureRangeLoaded(state.selectedDate, forceRefresh: true);
+    await ensureRangeLoaded(state.activeDate, forceRefresh: true);
   }
 
   Future<void> ensureRangeLoaded(

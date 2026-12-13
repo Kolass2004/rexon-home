@@ -33,7 +33,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     Future.microtask(() {
       final notifier = ref.read(calendarProvider.notifier);
       notifier.setViewMode(widget.initialView);
-      notifier.ensureRangeLoaded(ref.read(calendarProvider).selectedDate);
+      notifier.ensureRangeLoaded(ref.read(calendarProvider).activeDate);
     });
   }
 
@@ -58,7 +58,10 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
   }
 
   Future<void> _pickMonthYear(BuildContext context, CalendarState cal) async {
-    int pickerYear = cal.focusedMonth.year;
+    int pickerYear = cal.viewMode == CalendarViewMode.year
+        ? cal.focusedYear
+        : cal.activeDate.year;
+    final pickerMonth = cal.activeDate.month;
     final picked = await showDialog<DateTime>(
       context: context,
       builder: (ctx) {
@@ -105,8 +108,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                   ),
                   itemBuilder: (_, idx) {
                     final m = idx + 1;
-                    final isCurrent = pickerYear == cal.focusedMonth.year &&
-                        m == cal.focusedMonth.month;
+                    final isCurrent = pickerYear ==
+                            (cal.viewMode == CalendarViewMode.year
+                                ? cal.focusedYear
+                                : cal.activeDate.year) &&
+                        m == pickerMonth;
                     final label =
                         DateFormat('MMM').format(DateTime(pickerYear, m));
                     return InkWell(
@@ -149,7 +155,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     );
 
     if (picked != null && mounted) {
-      ref.read(calendarProvider.notifier).selectDate(picked);
+      ref.read(calendarProvider.notifier).selectDateForActiveMode(picked);
     }
   }
 
@@ -160,7 +166,12 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     final auth = ref.watch(googleAuthProvider);
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
-    final isTodaySelected = _sameDay(cal.selectedDate, today);
+    final isTodaySelected = switch (cal.viewMode) {
+      CalendarViewMode.year => cal.focusedYear == today.year,
+      CalendarViewMode.month => _sameDay(cal.monthSelectedDate, today),
+      CalendarViewMode.week => _sameDay(cal.weekSelectedDate, today),
+      CalendarViewMode.day => _sameDay(cal.daySelectedDate, today),
+    };
 
     final bool usesSurfaceHeader = cal.viewMode == CalendarViewMode.month ||
         cal.viewMode == CalendarViewMode.week ||
@@ -171,15 +182,15 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
     final String? subHeading;
     switch (cal.viewMode) {
       case CalendarViewMode.year:
-        mainHeading = '${cal.focusedMonth.year}';
+        mainHeading = '${cal.focusedYear}';
         subHeading = null;
       case CalendarViewMode.month:
         mainHeading = DateFormat('yyyy / MM').format(cal.focusedMonth);
-        subHeading = _relativeOffsetLabel(cal.selectedDate, today);
+        subHeading = _relativeOffsetLabel(cal.monthSelectedDate, today);
       case CalendarViewMode.week:
-        mainHeading = DateFormat('yyyy / MM').format(cal.selectedDate);
-        final wStart = cal.selectedDate
-            .subtract(Duration(days: cal.selectedDate.weekday % 7));
+        mainHeading = DateFormat('yyyy / MM').format(cal.weekSelectedDate);
+        final wStart = cal.weekSelectedDate
+            .subtract(Duration(days: cal.weekSelectedDate.weekday % 7));
         final wEnd = wStart.add(const Duration(days: 6));
         subHeading = wStart.month == wEnd.month
             ? '${DateFormat('MMM d').format(wStart)}–${wEnd.day}'
@@ -272,7 +283,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
                       if (auth.isSignedIn && auth.hasScopes)
                         IconButton(
                           onPressed: () =>
-                              openCreateEventInGoogleCalendar(cal.selectedDate),
+                              openCreateEventInGoogleCalendar(cal.activeDate),
                           icon: Icon(
                             Icons.add_rounded,
                             size: 26,
@@ -437,7 +448,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
               bottom: 14 + MediaQuery.of(context).padding.bottom,
               child: _FloatingCalendarNavBar(
                 mode: cal.viewMode,
-                selectedDay: cal.selectedDate.day,
+                selectedDay: cal.daySelectedDate.day,
                 onChanged: (m) {
                   if (m != CalendarViewMode.day && _showDayTimeline) {
                     setState(() => _showDayTimeline = false);
@@ -549,7 +560,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
           _searchCtrl.clear();
           ref.read(calendarProvider.notifier).setSearchQuery('');
           setState(() => _showSearch = false);
-          ref.read(calendarProvider.notifier).selectDate(d);
+          ref.read(calendarProvider.notifier).selectMonthDate(d);
           ref.read(calendarProvider.notifier).setViewMode(CalendarViewMode.month);
         },
       );
@@ -557,12 +568,11 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
 
     return switch (cal.viewMode) {
       CalendarViewMode.year => _YearGridView(
-          year: cal.focusedMonth.year,
+          year: cal.focusedYear,
           today: today,
-          selectedDate: cal.selectedDate,
           onSelectMonth: (month) => ref
               .read(calendarProvider.notifier)
-              .openMonthInstant(cal.focusedMonth.year, month),
+              .openMonthInstant(cal.focusedYear, month),
           onStepYear: (delta) =>
               ref.read(calendarProvider.notifier).stepPeriod(delta),
         ),
@@ -571,7 +581,7 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
           now: now,
           today: today,
           onSelectDate: (d) =>
-              ref.read(calendarProvider.notifier).selectDate(d),
+              ref.read(calendarProvider.notifier).selectMonthDate(d),
           onStepMonth: (delta) =>
               ref.read(calendarProvider.notifier).stepPeriod(delta),
         ),
@@ -580,11 +590,9 @@ class _CalendarScreenState extends ConsumerState<CalendarScreen> {
           now: now,
           today: today,
           onSelectDate: (d) =>
-              ref.read(calendarProvider.notifier).selectDate(d),
+              ref.read(calendarProvider.notifier).selectWeekDate(d),
           onStepWeek: (delta) =>
               ref.read(calendarProvider.notifier).stepPeriod(delta),
-          onOpenDay: (d) =>
-              ref.read(calendarProvider.notifier).openDayInstant(d),
         ),
       CalendarViewMode.day => _DayHeroView(
           cal: cal,
@@ -754,14 +762,12 @@ class _NavTabItem extends StatelessWidget {
 class _YearGridView extends StatelessWidget {
   final int year;
   final DateTime today;
-  final DateTime selectedDate;
   final ValueChanged<int> onSelectMonth;
   final ValueChanged<int> onStepYear;
 
   const _YearGridView({
     required this.year,
     required this.today,
-    required this.selectedDate,
     required this.onSelectMonth,
     required this.onStepYear,
   });
@@ -791,8 +797,6 @@ class _YearGridView extends StatelessWidget {
         ),
         itemBuilder: (context, idx) {
           final month = idx + 1;
-          final isSelectedMonth =
-              year == selectedDate.year && month == selectedDate.month;
           final isCurrentMonth = year == today.year && month == today.month;
           final monthName = DateFormat('MMM').format(DateTime(year, month));
           final first = DateTime(year, month, 1);
@@ -807,22 +811,14 @@ class _YearGridView extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        monthName,
-                        style: TextStyle(
-                          fontFamily: AppTheme.headerFont,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: isSelectedMonth
-                              ? rx.accent
-                              : (isCurrentMonth
-                                  ? rx.accent.withValues(alpha: 0.75)
-                                  : rx.textPrimary),
-                        ),
-                      ),
-                    ],
+                  Text(
+                    monthName,
+                    style: TextStyle(
+                      fontFamily: AppTheme.headerFont,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: isCurrentMonth ? rx.accent : rx.textPrimary,
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Row(
@@ -861,41 +857,28 @@ class _YearGridView extends StatelessWidget {
                         final isToday = year == today.year &&
                             month == today.month &&
                             dayNum == today.day;
-                        final isSelected = year == selectedDate.year &&
-                            month == selectedDate.month &&
-                            dayNum == selectedDate.day;
                         final isWeekend = date.weekday == DateTime.sunday ||
                             date.weekday == DateTime.saturday;
                         return Center(
                           child: Container(
-                            width: 16,
-                            height: 16,
+                            width: 15,
+                            height: 15,
                             alignment: Alignment.center,
                             decoration: BoxDecoration(
-                              color: isToday
-                                  ? rx.accent
-                                  : (isSelected
-                                      ? rx.accentSoft
-                                      : Colors.transparent),
+                              color: isToday ? rx.accent : Colors.transparent,
                               borderRadius: BorderRadius.circular(5),
-                              border: !isToday && isSelected
-                                  ? Border.all(color: rx.accent, width: 1.1)
-                                  : null,
                             ),
                             child: Text(
                               '$dayNum',
                               style: TextStyle(
-                                fontSize: 8.5,
-                                fontWeight: isToday || isSelected
-                                    ? FontWeight.w800
-                                    : FontWeight.w500,
+                                fontSize: 8.8,
+                                fontWeight:
+                                    isToday ? FontWeight.w800 : FontWeight.w500,
                                 color: isToday
                                     ? rx.onAccent
-                                    : (isSelected
+                                    : (isWeekend
                                         ? rx.accent
-                                        : (isWeekend
-                                            ? rx.accent
-                                            : rx.textPrimary)),
+                                        : rx.textPrimary),
                               ),
                             ),
                           ),
@@ -991,7 +974,7 @@ class _MonthSheetViewState extends State<_MonthSheetView>
     final daysInMonth =
         DateTime(cal.focusedMonth.year, cal.focusedMonth.month + 1, 0).day;
     final rowCount = ((leadingEmpty + daysInMonth) > 35) ? 6 : 5;
-    final selectedEvents = cal.eventsForDate(cal.selectedDate);
+    final selectedEvents = cal.eventsForDate(cal.monthSelectedDate);
 
     // Precompute cell metadata & pre-built expanded chip lists once per rebuild
     // so dragging/animating at 120Hz performs zero per-frame filtering or text layout.
@@ -1002,7 +985,7 @@ class _MonthSheetViewState extends State<_MonthSheetView>
           day: day,
           inMonth: day.month == cal.focusedMonth.month,
           isToday: _sameDay(day, widget.today),
-          isSelected: _sameDay(day, cal.selectedDate),
+          isSelected: _sameDay(day, cal.monthSelectedDate),
           isWeekend: day.weekday == DateTime.sunday ||
               day.weekday == DateTime.saturday,
           events: cal.eventsForDate(day),
@@ -1079,7 +1062,7 @@ class _MonthSheetViewState extends State<_MonthSheetView>
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
-                              'No events on ${DateFormat('EEE, MMM d').format(cal.selectedDate)}',
+                              'No events on ${DateFormat('EEE, MMM d').format(cal.monthSelectedDate)}',
                               style: TextStyle(
                                 fontSize: 13.5,
                                 color: rx.textSecondary,
@@ -1089,7 +1072,7 @@ class _MonthSheetViewState extends State<_MonthSheetView>
                           TextButton(
                             onPressed: () =>
                                 openCreateEventInGoogleCalendar(
-                                    cal.selectedDate),
+                                    cal.monthSelectedDate),
                             child: const Text('Add'),
                           ),
                         ],
@@ -1660,7 +1643,6 @@ class _WeekSheetView extends StatefulWidget {
   final DateTime today;
   final ValueChanged<DateTime> onSelectDate;
   final ValueChanged<int> onStepWeek;
-  final ValueChanged<DateTime> onOpenDay;
 
   const _WeekSheetView({
     required this.cal,
@@ -1668,7 +1650,6 @@ class _WeekSheetView extends StatefulWidget {
     required this.today,
     required this.onSelectDate,
     required this.onStepWeek,
-    required this.onOpenDay,
   });
 
   @override
@@ -1687,14 +1668,14 @@ class _WeekSheetViewState extends State<_WeekSheetView> {
   @override
   void didUpdateWidget(covariant _WeekSheetView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.cal.selectedDate != widget.cal.selectedDate) {
+    if (oldWidget.cal.weekSelectedDate != widget.cal.weekSelectedDate) {
       WidgetsBinding.instance
           .addPostFrameCallback((_) => _scrollToSelectedDay());
     }
   }
 
   void _scrollToSelectedDay() {
-    final idx = widget.cal.selectedDate.weekday % 7;
+    final idx = widget.cal.weekSelectedDate.weekday % 7;
     if (idx < 0 || idx >= _dayKeys.length) return;
     final ctx = _dayKeys[idx].currentContext;
     if (ctx != null) {
@@ -1714,8 +1695,8 @@ class _WeekSheetViewState extends State<_WeekSheetView> {
   Widget build(BuildContext context) {
     final rx = context.rx;
     final cal = widget.cal;
-    final weekStart =
-        cal.selectedDate.subtract(Duration(days: cal.selectedDate.weekday % 7));
+    final weekStart = cal.weekSelectedDate
+        .subtract(Duration(days: cal.weekSelectedDate.weekday % 7));
     final weekDays = List.generate(7, (i) => weekStart.add(Duration(days: i)));
 
     return Column(
@@ -1776,7 +1757,7 @@ class _WeekSheetViewState extends State<_WeekSheetView> {
                 Row(
                   children: weekDays.map((day) {
                     final isToday = _sameDay(day, widget.today);
-                    final isSelected = _sameDay(day, cal.selectedDate);
+                    final isSelected = _sameDay(day, cal.weekSelectedDate);
                     final isWeekend = day.weekday == DateTime.sunday ||
                         day.weekday == DateTime.saturday;
                     final hasEvents = cal.eventsForDate(day).isNotEmpty;
@@ -1818,7 +1799,7 @@ class _WeekSheetViewState extends State<_WeekSheetView> {
                     final day = weekDays[idx];
                     final dayEvents = cal.eventsForDate(day);
                     final isToday = _sameDay(day, widget.today);
-                    final isSelected = _sameDay(day, cal.selectedDate);
+                    final isSelected = _sameDay(day, cal.weekSelectedDate);
 
                     return Padding(
                       key: _dayKeys[idx],
@@ -1828,7 +1809,7 @@ class _WeekSheetViewState extends State<_WeekSheetView> {
                         children: [
                           InkWell(
                             borderRadius: BorderRadius.circular(10),
-                            onTap: () => widget.onOpenDay(day),
+                            onTap: () => widget.onSelectDate(day),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 4,
@@ -1960,7 +1941,7 @@ class _DayHeroView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rx = context.rx;
-    final selected = cal.selectedDate;
+    final selected = cal.daySelectedDate;
     final dayEvents = cal.eventsForDate(selected);
     final heroAsset = _heroAssetForDate(selected);
     final heroHeight = math.max(

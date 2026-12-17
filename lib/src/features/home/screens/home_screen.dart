@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:rexon_home/src/core/providers/settings_provider.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
+import 'package:rexon_home/src/features/authenticator/providers/totp_provider.dart';
+import 'package:rexon_home/src/features/authenticator/screens/totp_home_screen.dart';
 import 'package:rexon_home/src/features/hermes/screens/hermes_chat_screen.dart';
 import 'package:rexon_home/src/features/home/models/home_models.dart';
 import 'package:rexon_home/src/features/home/providers/calendar_provider.dart';
@@ -255,6 +257,7 @@ class HomeScreen extends ConsumerWidget {
     final home = ref.watch(homeProvider);
     final googleAuth = ref.watch(googleAuthProvider);
     final settings = ref.watch(settingsProvider);
+    final totp = ref.watch(totpProvider);
     final rx = context.rx;
     final isDark = context.isDark;
     final now = DateTime.now();
@@ -443,44 +446,44 @@ class HomeScreen extends ConsumerWidget {
 
                     const SizedBox(height: 12),
 
-                    // Daily Insight / Quote One UI Card
+                    // Rexon Authenticator One UI Card
                     OneUiCard(
-                      padding: const EdgeInsets.fromLTRB(18, 16, 14, 16),
+                      onTap: () => TotpHomeScreen.authenticateAndOpen(context),
+                      padding: const EdgeInsets.fromLTRB(16, 15, 14, 15),
                       child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Container(
-                            width: 34,
-                            height: 34,
+                            width: 40,
+                            height: 40,
                             decoration: BoxDecoration(
                               color: rx.accentSoft,
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(14),
                             ),
                             child: Icon(
-                              Icons.format_quote_rounded,
-                              size: 19,
+                              Icons.verified_user_rounded,
+                              size: 21,
                               color: rx.accent,
                             ),
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 13),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  home.quote.text,
-                                  style: TextStyle(
-                                    fontSize: 13.5,
-                                    height: 1.45,
-                                    fontWeight: FontWeight.w500,
+                                  'Rexon Authenticator',
+                                  style: AppTheme.headerStyle(
+                                    fontSize: 15.5,
                                     color: rx.textPrimary,
                                   ),
                                 ),
-                                const SizedBox(height: 6),
+                                const SizedBox(height: 3),
                                 Text(
-                                  '— ${home.quote.author}',
+                                  totp.encryptedCount > 0
+                                      ? '${totp.encryptedCount} account${totp.encryptedCount == 1 ? '' : 's'} · Tap to unlock codes'
+                                      : '2FA TOTP vault · Tap to unlock',
                                   style: TextStyle(
-                                    fontSize: 12,
+                                    fontSize: 12.5,
                                     fontWeight: FontWeight.w500,
                                     color: rx.textMuted,
                                   ),
@@ -488,13 +491,40 @@ class HomeScreen extends ConsumerWidget {
                               ],
                             ),
                           ),
-                          IconButton(
-                            onPressed: () =>
-                                ref.read(homeProvider.notifier).fetchQuote(),
-                            icon: Icon(Icons.refresh_rounded,
-                                size: 18, color: rx.textMuted),
-                            visualDensity: VisualDensity.compact,
-                            tooltip: 'Next quote',
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: rx.card,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.lock_outline_rounded,
+                                  size: 13.5,
+                                  color: rx.textSecondary,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Locked',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: rx.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 20,
+                            color: rx.textMuted,
                           ),
                         ],
                       ),

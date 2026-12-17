@@ -1,6 +1,9 @@
 package `in`.rexonspace.rexon_home
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.media.MediaPlayer
 import android.media.MediaRecorder
@@ -8,15 +11,20 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
-import io.flutter.embedding.android.FlutterActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
   private val syncExecutor = Executors.newSingleThreadExecutor()
+  private var pendingAuthResult: MethodChannel.Result? = null
+  private val reqDeviceCredential = 4109
   private var shareChannel: MethodChannel? = null
   private var pendingSharePayload: Map<String, Any>? = null
   private var hermesNotifChannel: MethodChannel? = null
@@ -425,6 +433,160 @@ class MainActivity : FlutterActivity() {
                 }
               }
             }
+
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rexon_home/auth")
+        .setMethodCallHandler { call, result ->
+          when (call.method) {
+            "canAuthenticate" -> {
+              result.success(getDeviceAuthCapabilities())
+            }
+            "authenticate" -> {
+              val title = call.argument<String>("title") ?: "Unlock Rexon Authenticator"
+              val subtitle =
+                  call.argument<String>("subtitle")
+                      ?: "Confirm your fingerprint, face, or device PIN/password"
+              authenticateDevice(title, subtitle, result)
+            }
+            else -> result.notImplemented()
+          }
+        }
+  }
+
+  private fun getDeviceAuthCapabilities(): Map<String, Any> {
+    val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+    val hasDeviceLock = km?.isDeviceSecure ?: false
+    val bm = BiometricManager.from(this)
+    val biometricStatus =
+        bm.canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK,
+        )
+    val hasBiometrics = biometricStatus == BiometricManager.BIOMETRIC_SUCCESS
+    val supported =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+          val combined =
+              bm.canAuthenticate(
+                  BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                      BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                      BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+              )
+          combined == BiometricManager.BIOMETRIC_SUCCESS || hasDeviceLock
+        } else {
+          hasBiometrics || hasDeviceLock
+        }
+    return mapOf(
+        "supported" to supported,
+        "hasBiometrics" to hasBiometrics,
+        "hasDeviceLock" to hasDeviceLock,
+    )
+  }
+
+  private fun authenticateDevice(
+      title: String,
+      subtitle: String,
+      result: MethodChannel.Result,
+  ) {
+    if (pendingAuthResult != null) {
+      result.success(
+          mapOf(
+              "authenticated" to false,
+              "errorCode" to "in_progress",
+              "errorMessage" to "Authentication already in progress",
+          ))
+      return
+    }
+
+    val caps = getDeviceAuthCapabilities()
+    if (caps["supported"] != true) {
+      result.success(
+          mapOf(
+              "authenticated" to false,
+              "needsDeviceSecurity" to true,
+              "errorCode" to "no_device_lock",
+              "errorMessage" to "No device PIN, password, or biometric is configured",
+          ))
+      return
+    }
+
+    pendingAuthResult = result
+    val executor = ContextCompat.getMainExecutor(this)
+    val prompt =
+        BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+              override fun onAuthenticationSucceeded(
+                  authResult: BiometricPrompt.AuthenticationResult,
+              ) {
+                val pending = pendingAuthResult
+                pendingAuthResult = null
+                pending?.success(mapOf("authenticated" to true))
+              }
+
+              override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                val pending = pendingAuthResult
+                pendingAuthResult = null
+                pending?.success(
+                    mapOf(
+                        "authenticated" to false,
+                        "errorCode" to errorCode.toString(),
+                        "errorMessage" to errString.toString(),
+                    ))
+              }
+            },
+        )
+
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val info =
+            BiometricPrompt.PromptInfo.Builder()
+                .setTitle(title)
+                .setSubtitle(subtitle)
+                .setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                )
+                .build()
+        prompt.authenticate(info)
+      } else {
+        @Suppress("DEPRECATION")
+        val info =
+            BiometricPrompt.PromptInfo.Builder()
+                .setTitle(title)
+                .setSubtitle(subtitle)
+                .setDeviceCredentialAllowed(true)
+                .build()
+        prompt.authenticate(info)
+      }
+    } catch (e: Exception) {
+      val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+      @Suppress("DEPRECATION")
+      val credIntent = km?.createConfirmDeviceCredentialIntent(title, subtitle)
+      if (credIntent != null) {
+        @Suppress("DEPRECATION")
+        startActivityForResult(credIntent, reqDeviceCredential)
+      } else {
+        val pending = pendingAuthResult
+        pendingAuthResult = null
+        pending?.success(
+            mapOf(
+                "authenticated" to false,
+                "errorCode" to "unavailable",
+                "errorMessage" to (e.message ?: "Device authentication unavailable"),
+            ))
+      }
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    super.onActivityResult(requestCode, resultCode, data)
+    if (requestCode == reqDeviceCredential) {
+      val pending = pendingAuthResult
+      pendingAuthResult = null
+      pending?.success(mapOf("authenticated" to (resultCode == Activity.RESULT_OK)))
+    }
   }
 
   private fun handleWidgetRouteIntent(intent: Intent?, fromNewIntent: Boolean) {

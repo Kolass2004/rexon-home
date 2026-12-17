@@ -1,10 +1,16 @@
+import 'dart:convert';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/services/image_cache_service.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/core/widgets/markdown_blocks_view.dart';
+import 'package:rexon_home/src/features/authenticator/models/totp_models.dart';
+import 'package:rexon_home/src/features/authenticator/services/totp_crypto_service.dart';
+import 'package:rexon_home/src/features/authenticator/services/totp_engine.dart';
+import 'package:rexon_home/src/features/authenticator/widgets/service_logo_avatar.dart';
 import 'package:rexon_home/src/features/blogs/models/blog_models.dart';
 import 'package:rexon_home/src/features/cloud/models/cloud_models.dart';
 import 'package:rexon_home/src/features/hermes/models/hermes_models.dart';
@@ -333,5 +339,181 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
       'https://en.wikipedia.org/wiki/Subnet_(disambiguation)',
       'https://www.rexonspace.in/blogs/ccna-day-4',
     ]);
+  });
+
+  test('TotpEngine matches RFC 6238 test vectors and parses otpauth URIs', () {
+    // RFC 6238 secret "12345678901234567890" -> Base32 GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ
+    const rfcSecret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+    final now = DateTime.fromMillisecondsSinceEpoch(59 * 1000, isUtc: true);
+    final accSha1 = TotpAccount(
+      id: 't1',
+      issuer: 'RFC',
+      accountName: 'test@example.com',
+      secret: rfcSecret,
+      algorithm: TotpAlgorithm.sha1,
+      digits: 8,
+      period: 30,
+      createdAt: now,
+      updatedAt: now,
+    );
+    expect(TotpEngine.generateCode(accSha1, at: now), '94287082');
+    expect(TotpEngine.formatCode('94287082'), '9428 7082');
+    expect(TotpEngine.formatCode('123456'), '123 456');
+
+    final parsed = TotpAccount.tryParseOtpAuthUri(
+      'otpauth://totp/GitHub:kolassrexon?secret=JBSWY3DPEHPK3PXP&issuer=GitHub&algorithm=SHA256&digits=6&period=30',
+    );
+    expect(parsed, isNotNull);
+    expect(parsed!.issuer, 'GitHub');
+    expect(parsed.accountName, 'kolassrexon');
+    expect(parsed.secret, 'JBSWY3DPEHPK3PXP');
+    expect(parsed.algorithm, TotpAlgorithm.sha256);
+    expect(TotpEngine.isValidBase32(parsed.secret), isTrue);
+    expect(TotpEngine.isValidBase32('12345678'), isFalse);
+  });
+
+  test('TotpCryptoService AES-256-GCM and PBKDF2 key wrap round-trip', () async {
+    final dek = TotpCryptoService.generateVaultKeyBase64();
+    final now = DateTime.now().toUtc();
+    final acc = TotpAccount(
+      id: 'acc_1',
+      issuer: 'Cloudflare',
+      accountName: 'admin@rexonspace.in',
+      secret: 'JBSWY3DPEHPK3PXP',
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    final encrypted = await TotpCryptoService.encryptAccount(
+      account: acc,
+      vaultKeyBase64: dek,
+    );
+    expect(encrypted.ct.contains('JBSWY3DPEHPK3PXP'), isFalse);
+    expect(encrypted.ct.contains('Cloudflare'), isFalse);
+
+    final decrypted = await TotpCryptoService.decryptAccount(
+      encrypted: encrypted,
+      vaultKeyBase64: dek,
+    );
+    expect(decrypted.issuer, 'Cloudflare');
+    expect(decrypted.secret, 'JBSWY3DPEHPK3PXP');
+
+    final wrapped = await TotpCryptoService.wrapVaultKey(
+      vaultKeyBase64: dek,
+      passphrase: 'strong-passphrase-42',
+    );
+    final unwrapped = await TotpCryptoService.unwrapVaultKey(
+      wrapped: wrapped,
+      passphrase: 'strong-passphrase-42',
+    );
+    expect(unwrapped, dek);
+
+    await expectLater(
+      TotpCryptoService.unwrapVaultKey(
+        wrapped: wrapped,
+        passphrase: 'wrong-passphrase',
+      ),
+      throwsException,
+    );
+  });
+
+  test('TotpAccount.tryParseMigrationUri decodes Google Authenticator exports',
+      () {
+    // Build valid MigrationPayload protobuf:
+    // Param 1: secret="Hello!" (Base32 JBSWY3DPEHPK3PXP -> Hello!\xde\xad\xbe\xef? Actually raw bytes of JBSWY3DPEHPK3PXP),
+    // name="GitHub:kolassrexon", issuer="GitHub", alg=SHA256(2), digits=SIX(1), type=TOTP(2)
+    List<int> lenField(int fieldNum, List<int> bytes) => [
+          (fieldNum << 3) | 2,
+          bytes.length,
+          ...bytes,
+        ];
+    List<int> varField(int fieldNum, int val) => [
+          (fieldNum << 3) | 0,
+          val,
+        ];
+
+    final secret1 = TotpEngine.decodeBase32('JBSWY3DPEHPK3PXP');
+    final otp1 = <int>[
+      ...lenField(1, secret1),
+      ...lenField(2, utf8.encode('GitHub:kolassrexon')),
+      ...lenField(3, utf8.encode('GitHub')),
+      ...varField(4, 2), // SHA256
+      ...varField(5, 1), // SIX
+      ...varField(6, 2), // TOTP
+    ];
+    final otp2Hotp = <int>[
+      ...lenField(1, secret1),
+      ...lenField(2, utf8.encode('Legacy:hotp')),
+      ...varField(6, 1), // HOTP -> skipped
+    ];
+    final payload = <int>[
+      ...lenField(1, otp1),
+      ...lenField(1, otp2Hotp),
+      ...varField(2, 1), // version
+      ...varField(3, 2), // batch_size = 2
+      ...varField(4, 0), // batch_index = 0
+    ];
+
+    final uri =
+        'otpauth-migration://offline?data=${Uri.encodeComponent(base64Encode(payload))}';
+    final res = TotpAccount.tryParseMigrationUri(uri);
+    expect(res, isNotNull);
+    expect(res!.batchSize, 2);
+    expect(res.batchIndex, 0);
+    expect(res.skippedHotpCount, 1);
+    expect(res.accounts.length, 1);
+    expect(res.accounts.first.issuer, 'GitHub');
+    expect(res.accounts.first.accountName, 'kolassrexon');
+    expect(res.accounts.first.secret, 'JBSWY3DPEHPK3PXP');
+    expect(res.accounts.first.algorithm, TotpAlgorithm.sha256);
+    expect(res.accounts.first.digits, 6);
+  });
+
+  testWidgets('ServiceLogoAvatar renders Brand SVGs for Google, Amazon, Twitter, Epic Games',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: const Scaffold(
+          body: Row(
+            children: [
+              ServiceLogoAvatar(
+                issuer: 'Google',
+                accountName: 'user@gmail.com',
+                fallbackTitle: 'Google',
+              ),
+              ServiceLogoAvatar(
+                issuer: 'Amazon',
+                accountName: 'shop@example.com',
+                fallbackTitle: 'Amazon',
+              ),
+              ServiceLogoAvatar(
+                issuer: 'Twitter',
+                accountName: '@handle',
+                fallbackTitle: 'Twitter',
+              ),
+              ServiceLogoAvatar(
+                issuer: 'Epic Games',
+                accountName: 'player@gmail.com',
+                fallbackTitle: 'Epic Games',
+              ),
+              ServiceLogoAvatar(
+                issuer: 'Binance.com',
+                accountName: 'raniv2057@gmail.com',
+                fallbackTitle: 'Binance.com',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(SvgPicture), findsNWidgets(4));
+    final epicPicture = tester.widget<SvgPicture>(find.byType(SvgPicture).last);
+    expect(
+      (epicPicture.bytesLoader as SvgAssetLoader).assetName,
+      'assets/logos/epic_games.svg',
+    );
+    expect(find.text('BI'), findsOneWidget);
   });
 }

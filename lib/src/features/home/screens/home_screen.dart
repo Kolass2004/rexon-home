@@ -480,7 +480,7 @@ class HomeScreen extends ConsumerWidget {
                                 const SizedBox(height: 3),
                                 Text(
                                   totp.encryptedCount > 0
-                                      ? '${totp.encryptedCount} account${totp.encryptedCount == 1 ? '' : 's'} · Tap to unlock codes'
+                                      ? '${totp.encryptedCount} account${totp.encryptedCount == 1 ? '' : 's'} · Tap to unlock'
                                       : '2FA TOTP vault · Tap to unlock',
                                   style: TextStyle(
                                     fontSize: 12.5,

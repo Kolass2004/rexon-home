@@ -61,7 +61,7 @@ object HomeBackgroundSync {
 
   private const val REQ_PERIODIC_SYNC = 1001
   private const val REQ_EVENT_WAKE = 1002
-  private const val FIVE_MINUTES_MS = 5L * 60L * 1000L
+  private const val ONE_MINUTE_MS = 60L * 1000L
   private const val THIRTY_MINUTES_MS = 30L * 60L * 1000L
 
   private val SCOPES =
@@ -126,7 +126,7 @@ object HomeBackgroundSync {
 
     if (enabled) {
       ensureChannels(context)
-      scheduleAlarm(context, REQ_PERIODIC_SYNC, System.currentTimeMillis() + FIVE_MINUTES_MS)
+      scheduleAlarm(context, REQ_PERIODIC_SYNC, System.currentTimeMillis() + ONE_MINUTE_MS)
     } else {
       cancelAlarms(context)
     }
@@ -240,8 +240,8 @@ object HomeBackgroundSync {
     ensureChannels(context)
 
     val nowMs = System.currentTimeMillis()
-    // Schedule next 5-minute run upfront so even a network blip preserves the cadence.
-    scheduleAlarm(context, REQ_PERIODIC_SYNC, nowMs + FIVE_MINUTES_MS)
+    // Schedule next 1-minute run upfront so even a network blip preserves the cadence.
+    scheduleAlarm(context, REQ_PERIODIC_SYNC, nowMs + ONE_MINUTE_MS)
 
     var anySuccess = false
 

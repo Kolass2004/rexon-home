@@ -50,6 +50,15 @@ class FirebaseSyncService {
     }
   }
 
+  static String? get currentPhotoUrl {
+    if (!isInitialized) return null;
+    try {
+      return FirebaseAuth.instance.currentUser?.photoURL;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static FirebaseSyncStatus get status => FirebaseSyncStatus(
         initialized: isInitialized,
         authenticated: currentUid != null,

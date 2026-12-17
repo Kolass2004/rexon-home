@@ -118,7 +118,7 @@ class HomeNotifier extends StateNotifier<HomeState> {
 
   HomeNotifier(this._ref) : super(HomeState(quote: _dailyFallback())) {
     _bootstrap();
-    _fgSyncTimer = Timer.periodic(const Duration(minutes: 5), (_) {
+    _fgSyncTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       fetchGoogleData(triggerBackgroundAlerts: true);
       _ref.read(blogsProvider.notifier).fetchBlogs();
     });

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
 import 'package:rexon_home/src/core/services/firebase_sync_service.dart';
+import 'package:rexon_home/src/core/services/image_cache_service.dart';
 import 'package:rexon_home/src/features/home/services/background_sync_service.dart';
 
 const String kFirebaseWebClientId =
@@ -20,6 +22,7 @@ class GoogleAuthState {
   final String? email;
   final String? displayName;
   final String? userId;
+  final String? photoUrl;
   final String? firebaseUid;
   final bool hasScopes;
   final bool isBusy;
@@ -31,6 +34,7 @@ class GoogleAuthState {
     this.email,
     this.displayName,
     this.userId,
+    this.photoUrl,
     this.firebaseUid,
     this.hasScopes = false,
     this.isBusy = false,
@@ -48,12 +52,15 @@ class GoogleAuthState {
 
   String? get effectiveDisplayName => user?.displayName ?? displayName;
 
+  String? get effectivePhotoUrl => user?.photoUrl ?? photoUrl;
+
   GoogleAuthState copyWith({
     GoogleSignInAccount? user,
     bool clearUser = false,
     String? email,
     String? displayName,
     String? userId,
+    String? photoUrl,
     String? firebaseUid,
     bool? hasScopes,
     bool? isBusy,
@@ -66,6 +73,7 @@ class GoogleAuthState {
       email: clearUser ? null : (email ?? this.email),
       displayName: clearUser ? null : (displayName ?? this.displayName),
       userId: clearUser ? null : (userId ?? this.userId),
+      photoUrl: clearUser ? null : (photoUrl ?? this.photoUrl),
       firebaseUid: clearUser ? null : (firebaseUid ?? this.firebaseUid),
       hasScopes: hasScopes ?? this.hasScopes,
       isBusy: isBusy ?? this.isBusy,
@@ -106,17 +114,21 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       String? savedEmail;
       String? savedName;
       String? savedId;
+      String? savedPhotoUrl;
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, dynamic>) {
           savedEmail = decoded['email'] as String?;
           savedName = decoded['displayName'] as String?;
           savedId = decoded['id'] as String?;
+          savedPhotoUrl = decoded['photoUrl'] as String?;
+          savedPhotoUrl ??= FirebaseSyncService.currentPhotoUrl;
           if (savedEmail != null && savedEmail.isNotEmpty) {
             state = GoogleAuthState(
               email: savedEmail,
               displayName: savedName,
               userId: savedId,
+              photoUrl: savedPhotoUrl,
               firebaseUid: FirebaseSyncService.currentUid,
               hasScopes: true,
               isRestoring: false,
@@ -147,10 +159,31 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
         );
       }
 
+      var resolvedPhoto = savedPhotoUrl ?? FirebaseSyncService.currentPhotoUrl;
+      if ((resolvedPhoto == null || resolvedPhoto.isEmpty) &&
+          accessToken != null &&
+          accessToken.isNotEmpty) {
+        resolvedPhoto = await _fetchGoogleProfilePicture(accessToken);
+      }
+      if (resolvedPhoto != null &&
+          resolvedPhoto.isNotEmpty &&
+          resolvedPhoto != savedPhotoUrl) {
+        await _persistAccount(
+          email: savedEmail,
+          displayName: savedName,
+          userId: savedId,
+          photoUrl: resolvedPhoto,
+        );
+      }
+      if (resolvedPhoto != null && resolvedPhoto.isNotEmpty) {
+        unawaited(ImageCacheService.getOrFetch(resolvedPhoto));
+      }
+
       state = GoogleAuthState(
         email: savedEmail,
         displayName: savedName,
         userId: savedId,
+        photoUrl: resolvedPhoto,
         firebaseUid: fbUid,
         hasScopes: accessToken != null,
         isRestoring: false,
@@ -160,10 +193,29 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
     }
   }
 
+  Future<String?> _fetchGoogleProfilePicture(String accessToken) async {
+    try {
+      final res = await Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 6),
+        ),
+      ).get<Map<String, dynamic>>(
+        'https://www.googleapis.com/oauth2/v2/userinfo',
+        options: Options(headers: {'Authorization': 'Bearer $accessToken'}),
+      );
+      final pic = res.data?['picture'] as String?;
+      return (pic != null && pic.trim().isNotEmpty) ? pic.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _persistAccount({
     required String email,
     String? displayName,
     String? userId,
+    String? photoUrl,
   }) async {
     try {
       await _storage.write(
@@ -172,6 +224,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
           'email': email,
           'displayName': displayName,
           'id': userId,
+          if (photoUrl != null && photoUrl.isNotEmpty) 'photoUrl': photoUrl,
         }),
       );
     } catch (_) {}
@@ -212,6 +265,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       email: user.email,
       displayName: user.displayName,
       userId: user.id,
+      photoUrl: user.photoUrl ?? FirebaseSyncService.currentPhotoUrl,
     );
 
     var granted = false;
@@ -228,11 +282,17 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       accessToken: accessToken,
     );
 
+    final photo = user.photoUrl ?? FirebaseSyncService.currentPhotoUrl;
+    if (photo != null && photo.isNotEmpty) {
+      unawaited(ImageCacheService.getOrFetch(photo));
+    }
+
     state = state.copyWith(
       user: user,
       email: user.email,
       displayName: user.displayName,
       userId: user.id,
+      photoUrl: photo,
       firebaseUid: fbUid ?? FirebaseSyncService.currentUid,
       hasScopes: granted,
       isBusy: false,
@@ -252,6 +312,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
         email: account.email,
         displayName: account.displayName,
         userId: account.id,
+        photoUrl: account.photoUrl,
       );
 
       var granted = false;
@@ -277,6 +338,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
           email: account.email,
           displayName: account.displayName,
           userId: account.id,
+          photoUrl: account.photoUrl ?? FirebaseSyncService.currentPhotoUrl,
           firebaseUid: fbUid ?? FirebaseSyncService.currentUid,
           hasScopes: false,
           isBusy: false,
@@ -290,11 +352,24 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
         accessToken: accessToken,
       );
 
+      final resolvedPhoto =
+          account.photoUrl ?? FirebaseSyncService.currentPhotoUrl;
+      if (resolvedPhoto != null && resolvedPhoto.isNotEmpty) {
+        await _persistAccount(
+          email: account.email,
+          displayName: account.displayName,
+          userId: account.id,
+          photoUrl: resolvedPhoto,
+        );
+        unawaited(ImageCacheService.getOrFetch(resolvedPhoto));
+      }
+
       state = state.copyWith(
         user: account,
         email: account.email,
         displayName: account.displayName,
         userId: account.id,
+        photoUrl: resolvedPhoto,
         firebaseUid: fbUid ?? FirebaseSyncService.currentUid,
         hasScopes: granted,
         isBusy: false,

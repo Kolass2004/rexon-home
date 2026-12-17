@@ -6,6 +6,9 @@ import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/features/cloud/providers/cloud_provider.dart';
 import 'package:rexon_home/src/features/cloud/widgets/upload_dialog.dart';
+import 'package:rexon_home/src/features/drive/models/drive_models.dart';
+import 'package:rexon_home/src/features/drive/providers/drive_provider.dart';
+import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
 import 'package:rexon_home/src/features/home/services/background_sync_service.dart';
 import 'package:rexon_home/src/features/sftp/models/connection_config.dart';
 import 'package:rexon_home/src/features/sftp/providers/discovery_provider.dart';
@@ -111,6 +114,9 @@ Future<void> handleIncomingSharePayload({
   if (target == 'cloud') {
     onSwitchTab(3); // Files tab
     await _handleCloudShare(context, ref, payload.files);
+  } else if (target == 'drive') {
+    onSwitchTab(3); // Files tab
+    await _handleDriveShare(context, ref, payload.files);
   } else if (target == 'sftp') {
     onSwitchTab(3); // Files tab
     await _handleSftpShare(context, ref, payload.files);
@@ -160,6 +166,12 @@ Future<String?> _showChooseDestinationDialog(
               label: const Text('Upload to Cloud'),
             ),
             const SizedBox(height: 10),
+            FilledButton.tonalIcon(
+              onPressed: () => Navigator.of(ctx).pop('drive'),
+              icon: const Icon(Icons.add_to_drive_rounded, size: 18),
+              label: const Text('Upload to Google Drive'),
+            ),
+            const SizedBox(height: 10),
             OutlinedButton.icon(
               onPressed: () => Navigator.of(ctx).pop('sftp'),
               icon: const Icon(Icons.upload_file_outlined, size: 18),
@@ -176,6 +188,139 @@ Future<String?> _showChooseDestinationDialog(
       );
     },
   );
+}
+
+Future<void> _handleDriveShare(
+  BuildContext context,
+  WidgetRef ref,
+  List<SharedIncomingFile> files,
+) async {
+  var auth = ref.read(googleAuthProvider);
+  if (auth.isRestoring) {
+    for (var i = 0; i < 15 && ref.read(googleAuthProvider).isRestoring; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+    auth = ref.read(googleAuthProvider);
+  }
+  if (!context.mounted) return;
+
+  if (!auth.isSignedIn || !auth.hasDriveScope) {
+    final ok = await ref.read(driveProvider.notifier).authorizeAndLoad();
+    if (!context.mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Google Drive authorization is required to upload shared files.',
+          ),
+        ),
+      );
+      return;
+    }
+  }
+
+  var folders = const <DriveFileItem>[];
+  try {
+    folders = await ref.read(driveProvider.notifier).fetchUploadTargetFolders();
+  } catch (_) {}
+  if (!context.mounted) return;
+
+  String selectedFolderId = 'root';
+  final totalBytes = files.fold<int>(0, (sum, f) => sum + f.size);
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setDialogState) {
+        final rx = ctx.rx;
+        return AlertDialog(
+          title: const Text('Upload to Google Drive'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                files.length == 1
+                    ? '${files.first.name} (${Formatters.formatBytes(totalBytes)})'
+                    : '${files.length} files (${Formatters.formatBytes(totalBytes)})',
+                style: TextStyle(fontSize: 13, color: rx.textPrimary),
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<String>(
+                initialValue: selectedFolderId,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Destination folder',
+                  prefixIcon: Icon(Icons.folder_outlined, size: 18),
+                ),
+                items: [
+                  const DropdownMenuItem<String>(
+                    value: 'root',
+                    child: Text('My Drive (root)'),
+                  ),
+                  for (final f in folders)
+                    DropdownMenuItem<String>(
+                      value: f.id,
+                      child: Text(f.name, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: (val) {
+                  if (val != null) {
+                    setDialogState(() => selectedFolderId = val);
+                  }
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton.icon(
+              onPressed: () => Navigator.of(ctx).pop(true),
+              icon: const Icon(Icons.add_to_drive_rounded, size: 18),
+              label: const Text('Upload'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
+  if (confirmed != true || !context.mounted) return;
+
+  final uploadFiles = files.map((f) => File(f.path)).toList();
+  final names = files.map((f) => f.name).toList();
+
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Text(
+        files.length == 1
+            ? 'Uploading "${files.first.name}" to Google Drive...'
+            : 'Uploading ${files.length} files to Google Drive...',
+      ),
+    ),
+  );
+
+  try {
+    await ref.read(driveProvider.notifier).uploadFiles(
+          uploadFiles,
+          customNames: names,
+          folderId: selectedFolderId,
+        );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Uploaded to Google Drive.')),
+      );
+    }
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Google Drive upload failed: $e')),
+      );
+    }
+  }
 }
 
 Future<void> _handleCloudShare(

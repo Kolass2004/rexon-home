@@ -660,6 +660,7 @@ class MainActivity : FlutterFragmentActivity() {
         when {
           intent.component?.className?.endsWith("ShareToSftpActivity") == true -> "sftp"
           intent.component?.className?.endsWith("ShareToCloudActivity") == true -> "cloud"
+          intent.component?.className?.endsWith("ShareToDriveActivity") == true -> "drive"
           else -> "choose"
         }
 

@@ -13,6 +13,7 @@ import 'package:rexon_home/src/features/authenticator/services/totp_engine.dart'
 import 'package:rexon_home/src/features/authenticator/widgets/service_logo_avatar.dart';
 import 'package:rexon_home/src/features/blogs/models/blog_models.dart';
 import 'package:rexon_home/src/features/cloud/models/cloud_models.dart';
+import 'package:rexon_home/src/features/drive/models/drive_models.dart';
 import 'package:rexon_home/src/features/hermes/models/hermes_models.dart';
 import 'package:rexon_home/src/features/home/models/home_models.dart';
 import 'package:rexon_home/src/features/status/models/status_models.dart';
@@ -515,5 +516,49 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
       'assets/logos/epic_games.svg',
     );
     expect(find.text('BI'), findsOneWidget);
+  });
+
+  test('DriveQuotaInfo & DriveFileItem parse Drive v3 responses and export specs',
+      () {
+    final quota = DriveQuotaInfo.fromAboutJson({
+      'user': {
+        'displayName': 'Kolassrexon J',
+        'emailAddress': 'raniv2057@gmail.com',
+      },
+      'storageQuota': {
+        'limit': '16106127360',
+        'usage': '4026531840',
+        'usageInDrive': '3500000000',
+        'usageInDriveTrash': '1024',
+      },
+    });
+    expect(quota.limitBytes, 16106127360);
+    expect(quota.usageBytes, 4026531840);
+    expect(quota.usedRatio, closeTo(0.25, 0.001));
+    expect(quota.userEmail, 'raniv2057@gmail.com');
+
+    final folder = DriveFileItem.fromJson({
+      'id': 'fld_1',
+      'name': 'Backups',
+      'mimeType': kDriveFolderMime,
+      'starred': true,
+    });
+    expect(folder.isFolder, isTrue);
+    expect(folder.isGoogleWorkspaceDoc, isFalse);
+    expect(folder.typeLabel, 'Folder');
+
+    final sheet = DriveFileItem.fromJson({
+      'id': 'doc_1',
+      'name': 'Budget: 2026/Q4',
+      'mimeType': kGoogleSheetMime,
+      'modifiedTime': '2026-12-17T10:00:00Z',
+    });
+    expect(sheet.isGoogleWorkspaceDoc, isTrue);
+    expect(sheet.defaultExportSpec?.extension, '.xlsx');
+    expect(sheet.localDownloadFilename(), 'Budget_ 2026_Q4.xlsx');
+    expect(
+      sheet.directShareUrl,
+      'https://drive.google.com/file/d/doc_1/view',
+    );
   });
 }

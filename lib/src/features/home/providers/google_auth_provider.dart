@@ -17,6 +17,15 @@ const List<String> kGoogleApiScopes = <String>[
   'https://www.googleapis.com/auth/gmail.readonly',
 ];
 
+const List<String> kGoogleDriveScopes = <String>[
+  'https://www.googleapis.com/auth/drive',
+];
+
+const List<String> kAllGoogleScopes = <String>[
+  ...kGoogleApiScopes,
+  ...kGoogleDriveScopes,
+];
+
 class GoogleAuthState {
   final GoogleSignInAccount? user;
   final String? email;
@@ -25,6 +34,7 @@ class GoogleAuthState {
   final String? photoUrl;
   final String? firebaseUid;
   final bool hasScopes;
+  final bool hasDriveScope;
   final bool isBusy;
   final bool isRestoring;
   final String? error;
@@ -37,6 +47,7 @@ class GoogleAuthState {
     this.photoUrl,
     this.firebaseUid,
     this.hasScopes = false,
+    this.hasDriveScope = false,
     this.isBusy = false,
     this.isRestoring = true,
     this.error,
@@ -63,6 +74,7 @@ class GoogleAuthState {
     String? photoUrl,
     String? firebaseUid,
     bool? hasScopes,
+    bool? hasDriveScope,
     bool? isBusy,
     bool? isRestoring,
     String? error,
@@ -76,6 +88,7 @@ class GoogleAuthState {
       photoUrl: clearUser ? null : (photoUrl ?? this.photoUrl),
       firebaseUid: clearUser ? null : (firebaseUid ?? this.firebaseUid),
       hasScopes: hasScopes ?? this.hasScopes,
+      hasDriveScope: clearUser ? false : (hasDriveScope ?? this.hasDriveScope),
       isBusy: isBusy ?? this.isBusy,
       isRestoring: isRestoring ?? this.isRestoring,
       error: clearError ? null : (error ?? this.error),
@@ -115,6 +128,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       String? savedName;
       String? savedId;
       String? savedPhotoUrl;
+      var savedDriveScope = false;
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, dynamic>) {
@@ -123,6 +137,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
           savedId = decoded['id'] as String?;
           savedPhotoUrl = decoded['photoUrl'] as String?;
           savedPhotoUrl ??= FirebaseSyncService.currentPhotoUrl;
+          savedDriveScope = decoded['hasDriveScope'] == true;
           if (savedEmail != null && savedEmail.isNotEmpty) {
             state = GoogleAuthState(
               email: savedEmail,
@@ -131,6 +146,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
               photoUrl: savedPhotoUrl,
               firebaseUid: FirebaseSyncService.currentUid,
               hasScopes: true,
+              hasDriveScope: savedDriveScope,
               isRestoring: false,
             );
           }
@@ -151,6 +167,18 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
         userId: savedId,
         promptIfUnauthorized: false,
       );
+
+      String? driveToken;
+      try {
+        driveToken = await _fetchAccessToken(
+          email: savedEmail,
+          userId: savedId,
+          scopes: kGoogleDriveScopes,
+          promptIfUnauthorized: false,
+        );
+      } catch (_) {}
+      final driveGranted =
+          (driveToken != null && driveToken.isNotEmpty) || savedDriveScope;
 
       var fbUid = FirebaseSyncService.currentUid;
       if (fbUid == null && accessToken != null && accessToken.isNotEmpty) {
@@ -186,6 +214,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
         photoUrl: resolvedPhoto,
         firebaseUid: fbUid,
         hasScopes: accessToken != null,
+        hasDriveScope: driveGranted,
         isRestoring: false,
       );
     } catch (_) {
@@ -216,6 +245,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
     String? displayName,
     String? userId,
     String? photoUrl,
+    bool? hasDriveScope,
   }) async {
     try {
       await _storage.write(
@@ -225,6 +255,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
           'displayName': displayName,
           'id': userId,
           if (photoUrl != null && photoUrl.isNotEmpty) 'photoUrl': photoUrl,
+          'hasDriveScope': hasDriveScope ?? state.hasDriveScope,
         }),
       );
     } catch (_) {}
@@ -233,13 +264,14 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
   Future<String?> _fetchAccessToken({
     String? email,
     String? userId,
+    List<String> scopes = kGoogleApiScopes,
     required bool promptIfUnauthorized,
   }) async {
     final tokens = await GoogleSignInPlatform.instance
         .clientAuthorizationTokensForScopes(
       ClientAuthorizationTokensForScopesParameters(
         request: AuthorizationRequestDetails(
-          scopes: kGoogleApiScopes,
+          scopes: scopes,
           userId: userId,
           email: email,
           promptIfUnauthorized: promptIfUnauthorized,
@@ -269,12 +301,18 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
     );
 
     var granted = false;
+    var driveGranted = false;
     String? accessToken;
     try {
       final auth =
           await user.authorizationClient.authorizationForScopes(kGoogleApiScopes);
       accessToken = auth?.accessToken;
       granted = auth != null;
+    } catch (_) {}
+    try {
+      final driveAuth = await user.authorizationClient
+          .authorizationForScopes(kGoogleDriveScopes);
+      driveGranted = driveAuth != null;
     } catch (_) {}
 
     final fbUid = await FirebaseSyncService.signInWithGoogleTokens(
@@ -295,6 +333,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       photoUrl: photo,
       firebaseUid: fbUid ?? FirebaseSyncService.currentUid,
       hasScopes: granted,
+      hasDriveScope: driveGranted,
       isBusy: false,
       clearError: true,
     );
@@ -306,7 +345,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       await _ensureInitialized();
 
       final account = await GoogleSignIn.instance.authenticate(
-        scopeHint: kGoogleApiScopes,
+        scopeHint: kAllGoogleScopes,
       );
       await _persistAccount(
         email: account.email,
@@ -316,18 +355,21 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       );
 
       var granted = false;
+      var driveGranted = false;
       String? accessToken;
       try {
         final existing = await account.authorizationClient
-            .authorizationForScopes(kGoogleApiScopes);
+            .authorizationForScopes(kAllGoogleScopes);
         if (existing != null) {
           accessToken = existing.accessToken;
           granted = true;
+          driveGranted = true;
         } else {
           final auth =
-              await account.authorizationClient.authorizeScopes(kGoogleApiScopes);
+              await account.authorizationClient.authorizeScopes(kAllGoogleScopes);
           accessToken = auth.accessToken;
           granted = true;
+          driveGranted = true;
         }
       } catch (e) {
         final fbUid = await FirebaseSyncService.signInWithGoogleTokens(
@@ -364,6 +406,16 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
         unawaited(ImageCacheService.getOrFetch(resolvedPhoto));
       }
 
+      if (driveGranted && state.email != null && state.email!.isNotEmpty) {
+        await _persistAccount(
+          email: account.email,
+          displayName: account.displayName,
+          userId: account.id,
+          photoUrl: resolvedPhoto,
+          hasDriveScope: true,
+        );
+      }
+
       state = state.copyWith(
         user: account,
         email: account.email,
@@ -372,6 +424,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
         photoUrl: resolvedPhoto,
         firebaseUid: fbUid ?? FirebaseSyncService.currentUid,
         hasScopes: granted,
+        hasDriveScope: driveGranted,
         isBusy: false,
         isRestoring: false,
         clearError: true,
@@ -416,6 +469,56 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
     }
   }
 
+  /// Incrementally requests full Google Drive access (`drive` scope).
+  Future<bool> authorizeDrive() async {
+    if (!state.isSignedIn) {
+      await signIn();
+      if (!state.isSignedIn) return false;
+      if (state.hasDriveScope) return true;
+    }
+
+    state = state.copyWith(isBusy: true, clearError: true);
+    try {
+      await _ensureInitialized();
+      if (state.user != null) {
+        await state.user!.authorizationClient.authorizeScopes(kGoogleDriveScopes);
+      } else {
+        final token = await _fetchAccessToken(
+          email: state.email,
+          userId: state.userId,
+          scopes: kGoogleDriveScopes,
+          promptIfUnauthorized: true,
+        );
+        if (token == null || token.isEmpty) {
+          state = state.copyWith(
+            isBusy: false,
+            error: 'Google Drive authorization was not granted.',
+          );
+          return false;
+        }
+      }
+
+      if (state.email != null && state.email!.isNotEmpty) {
+        await _persistAccount(
+          email: state.email!,
+          displayName: state.effectiveDisplayName,
+          userId: state.userId,
+          photoUrl: state.effectivePhotoUrl,
+          hasDriveScope: true,
+        );
+      }
+      state = state.copyWith(
+        hasDriveScope: true,
+        isBusy: false,
+        clearError: true,
+      );
+      return true;
+    } catch (e) {
+      state = state.copyWith(isBusy: false, error: _formatError(e));
+      return false;
+    }
+  }
+
   Future<Map<String, String>?> getAuthHeaders() async {
     await _ensureInitialized();
     final user = state.user;
@@ -429,6 +532,56 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       promptIfUnauthorized: false,
     );
     if (accessToken == null) return null;
+    return <String, String>{
+      'Authorization': 'Bearer $accessToken',
+      'X-Goog-AuthUser': '0',
+    };
+  }
+
+  /// Returns OAuth headers carrying the Google Drive scope.
+  ///
+  /// When [promptIfUnauthorized] is true, prompts the user incrementally if
+  /// the Drive scope has not been consented to yet.
+  Future<Map<String, String>?> getDriveAuthHeaders({
+    bool promptIfUnauthorized = false,
+  }) async {
+    await _ensureInitialized();
+    final user = state.user;
+    if (user != null) {
+      var auth = await user.authorizationClient
+          .authorizationForScopes(kGoogleDriveScopes);
+      if (auth == null && promptIfUnauthorized) {
+        auth = await user.authorizationClient
+            .authorizeScopes(kGoogleDriveScopes);
+      }
+      if (auth == null) return null;
+      if (!state.hasDriveScope) {
+        state = state.copyWith(hasDriveScope: true);
+      }
+      return <String, String>{
+        'Authorization': 'Bearer ${auth.accessToken}',
+        'X-Goog-AuthUser': '0',
+      };
+    }
+
+    if (state.email == null || state.email!.isEmpty) return null;
+    final accessToken = await _fetchAccessToken(
+      email: state.email,
+      userId: state.userId,
+      scopes: kGoogleDriveScopes,
+      promptIfUnauthorized: promptIfUnauthorized,
+    );
+    if (accessToken == null || accessToken.isEmpty) return null;
+    if (!state.hasDriveScope) {
+      state = state.copyWith(hasDriveScope: true);
+      await _persistAccount(
+        email: state.email!,
+        displayName: state.effectiveDisplayName,
+        userId: state.userId,
+        photoUrl: state.effectivePhotoUrl,
+        hasDriveScope: true,
+      );
+    }
     return <String, String>{
       'Authorization': 'Bearer $accessToken',
       'X-Goog-AuthUser': '0',

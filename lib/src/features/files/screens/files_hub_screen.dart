@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rexon_home/src/core/providers/settings_provider.dart';
@@ -8,6 +12,9 @@ import 'package:rexon_home/src/features/cloud/models/cloud_models.dart';
 import 'package:rexon_home/src/features/cloud/providers/cloud_provider.dart';
 import 'package:rexon_home/src/features/cloud/screens/cloud_screen.dart';
 import 'package:rexon_home/src/features/cloud/widgets/upload_dialog.dart';
+import 'package:rexon_home/src/features/drive/providers/drive_provider.dart';
+import 'package:rexon_home/src/features/drive/screens/google_drive_screen.dart';
+import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
 import 'package:rexon_home/src/features/sftp/providers/discovery_provider.dart';
 import 'package:rexon_home/src/features/sftp/providers/local_storage_provider.dart';
 import 'package:rexon_home/src/features/sftp/providers/sftp_provider.dart';
@@ -38,6 +45,49 @@ class FilesHubScreen extends ConsumerWidget {
     );
   }
 
+  void _openDrive(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const GoogleDriveScreen()),
+    );
+  }
+
+  Future<void> _quickUploadDrive(BuildContext context, WidgetRef ref) async {
+    final picked = await FilePicker.pickFiles();
+    if (picked.isEmpty) return;
+
+    final files = <File>[];
+    final names = <String>[];
+    for (final pf in picked) {
+      final path = pf.path;
+      if (path != null && path.isNotEmpty) {
+        files.add(File(path));
+        names.add(pf.name);
+      }
+    }
+    if (files.isEmpty) return;
+
+    try {
+      final uploaded = await ref
+          .read(driveProvider.notifier)
+          .uploadFiles(files, customNames: names, folderId: 'root');
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            uploaded.length == 1
+                ? 'Uploaded "${uploaded.first.name}" to Google Drive'
+                : 'Uploaded ${uploaded.length} files to Google Drive',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Drive upload failed: $e')),
+      );
+    }
+  }
+
   void _openSftp(
     BuildContext context, {
     String? host,
@@ -58,6 +108,8 @@ class FilesHubScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cloud = ref.watch(cloudProvider);
+    final auth = ref.watch(googleAuthProvider);
+    final drive = ref.watch(driveProvider);
     final sftp = ref.watch(sftpProvider);
     final discovery = ref.watch(discoveryProvider);
     final transfers = ref.watch(transferProvider);
@@ -65,6 +117,10 @@ class FilesHubScreen extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final rx = context.rx;
     final isDark = context.isDark;
+
+    final driveAuthorized = auth.isSignedIn && auth.hasDriveScope;
+    final driveQuota = drive.quota;
+    final driveUsedRatio = driveQuota?.usedRatio ?? 0.0;
 
     final cloudSummary = cloud.summary;
     final cloudUsed = cloudSummary?.userBytes ?? cloud.totalBytes;
@@ -117,6 +173,7 @@ class FilesHubScreen extends ConsumerWidget {
         onRefresh: () async {
           await Future.wait([
             if (cloudReady) ref.read(cloudProvider.notifier).refreshAll(),
+            if (driveAuthorized) ref.read(driveProvider.notifier).refresh(),
             ref.read(discoveryProvider.notifier).startScan(),
             ref.read(localStorageProvider.notifier).initLocalDirectory(),
           ]);
@@ -280,7 +337,167 @@ class FilesHubScreen extends ConsumerWidget {
 
             const SizedBox(height: 14),
 
-            // ── 2. SFTP Servers Card ──────────────────────────────────────
+            // ── 2. Google Drive Card ──────────────────────────────────────
+            OneUiCard(
+              radius: 26,
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color:
+                              const Color(0xFF0F9D58).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: const Icon(
+                          Icons.add_to_drive_rounded,
+                          size: 25,
+                          color: Color(0xFF0F9D58),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Google Drive',
+                              style: AppTheme.headerStyle(
+                                fontSize: 18,
+                                color: rx.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              driveAuthorized
+                                  ? (auth.effectiveEmail.isNotEmpty
+                                      ? auth.effectiveEmail
+                                      : 'Drive API v3 connected')
+                                  : (auth.isSignedIn
+                                      ? 'Tap to authorize Drive access'
+                                      : 'Sign in with Google account'),
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: rx.textSecondary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: (driveAuthorized
+                                  ? const Color(0xFF0F9D58)
+                                  : rx.warning)
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          driveAuthorized ? 'Connected' : 'Setup',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: driveAuthorized
+                                ? const Color(0xFF0F9D58)
+                                : rx.warning,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (driveQuota != null) ...[
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Text(
+                          '${Formatters.formatBytes(driveQuota.usageBytes)} used',
+                          style: TextStyle(
+                            fontFamily: AppTheme.monoFont,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: rx.textPrimary,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          driveQuota.limitBytes != null
+                              ? '${Formatters.formatBytes(driveQuota.limitBytes!)} total'
+                              : 'Unlimited',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: rx.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (driveQuota.limitBytes != null) ...[
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: driveUsedRatio,
+                          minHeight: 6,
+                          backgroundColor: rx.border,
+                          valueColor: AlwaysStoppedAnimation(
+                            driveUsedRatio > 0.9
+                                ? rx.danger
+                                : const Color(0xFF0F9D58),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: () => _openDrive(context),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF0F9D58),
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: const Icon(Icons.folder_shared_rounded, size: 18),
+                          label: Text(
+                            driveAuthorized ? 'Open Drive' : 'Connect Drive',
+                          ),
+                        ),
+                      ),
+                      if (driveAuthorized) ...[
+                        const SizedBox(width: 10),
+                        FilledButton.tonalIcon(
+                          onPressed: () =>
+                              unawaited(_quickUploadDrive(context, ref)),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF0F9D58)
+                                .withValues(alpha: 0.14),
+                            foregroundColor: const Color(0xFF0F9D58),
+                            minimumSize: const Size(0, 46),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 10),
+                          ),
+                          icon: const Icon(Icons.upload_rounded, size: 18),
+                          label: const Text('Upload'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 14),
+
+            // ── 3. SFTP Servers Card ──────────────────────────────────────
             OneUiCard(
               radius: 26,
               padding: const EdgeInsets.all(18),

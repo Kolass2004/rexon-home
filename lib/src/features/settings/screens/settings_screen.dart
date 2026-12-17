@@ -264,27 +264,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   child: Row(
                     children: [
                       Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Settings',
-                              style: AppTheme.headerStyle(
-                                fontSize: 29,
-                                color: rx.textPrimary,
-                                letterSpacing: -0.65,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Accounts, servers, sync & security',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
-                                color: rx.textSecondary,
-                              ),
-                            ),
-                          ],
+                        child: Text(
+                          'Settings',
+                          style: AppTheme.headerStyle(
+                            fontSize: 29,
+                            color: rx.textPrimary,
+                            letterSpacing: -0.65,
+                          ),
                         ),
                       ),
                     ],

@@ -67,29 +67,13 @@ class _BlogsScreenState extends ConsumerState<BlogsScreen> {
                       Row(
                         children: [
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Blogs',
-                                  style: AppTheme.headerStyle(
-                                    fontSize: 29,
-                                    color: rx.textPrimary,
-                                    letterSpacing: -0.65,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  blogs.posts.isEmpty
-                                      ? 'rexonspace.in'
-                                      : '${blogs.posts.length} articles • rexonspace.in',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w500,
-                                    color: rx.textSecondary,
-                                  ),
-                                ),
-                              ],
+                            child: Text(
+                              'Blogs',
+                              style: AppTheme.headerStyle(
+                                fontSize: 29,
+                                color: rx.textPrimary,
+                                letterSpacing: -0.65,
+                              ),
                             ),
                           ),
                           _HeaderCircleButton(

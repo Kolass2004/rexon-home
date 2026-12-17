@@ -23,20 +23,9 @@ class StatusScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 20,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Server care',
-              style: AppTheme.headerStyle(fontSize: 22, color: rx.textPrimary),
-            ),
-            Text(
-              settings.statusPollSeconds > 0
-                  ? 'Live polling every ${settings.statusPollSeconds}s'
-                  : 'Polling paused',
-              style: TextStyle(fontSize: 11.5, color: rx.textSecondary),
-            ),
-          ],
+        title: Text(
+          'Server care',
+          style: AppTheme.headerStyle(fontSize: 22, color: rx.textPrimary),
         ),
         actions: [
           IconButton(

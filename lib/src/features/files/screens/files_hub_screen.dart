@@ -97,18 +97,9 @@ class FilesHubScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         titleSpacing: 20,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Files',
-              style: AppTheme.headerStyle(fontSize: 22, color: rx.textPrimary),
-            ),
-            Text(
-              'Cloud R2, SFTP servers & device downloads',
-              style: TextStyle(fontSize: 11.5, color: rx.textSecondary),
-            ),
-          ],
+        title: Text(
+          'Files',
+          style: AppTheme.headerStyle(fontSize: 22, color: rx.textPrimary),
         ),
         actions: [
           if (cloudReady)

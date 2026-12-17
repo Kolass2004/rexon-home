@@ -11,6 +11,7 @@ import 'package:rexon_home/src/features/authenticator/providers/totp_provider.da
 import 'package:rexon_home/src/features/blogs/providers/blogs_provider.dart';
 import 'package:rexon_home/src/features/cloud/providers/cloud_provider.dart';
 import 'package:rexon_home/src/features/drive/providers/drive_provider.dart';
+import 'package:rexon_home/src/features/email/providers/email_provider.dart';
 import 'package:rexon_home/src/features/hermes/providers/hermes_provider.dart';
 import 'package:rexon_home/src/features/home/providers/calendar_provider.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
@@ -90,6 +91,7 @@ class AppResetService {
     ref.invalidate(hermesProvider);
     ref.invalidate(totpProvider);
     ref.invalidate(driveProvider);
+    ref.invalidate(emailProvider);
     ref.invalidate(cloudProvider);
     ref.invalidate(sftpProvider);
     ref.invalidate(discoveryProvider);

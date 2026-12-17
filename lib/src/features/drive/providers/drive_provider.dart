@@ -25,6 +25,8 @@ class DriveState {
   final bool isLoadingMore;
   final double? transferProgress;
   final String? transferLabel;
+  final int transferBytesSent;
+  final int transferBytesTotal;
   final String? error;
 
   const DriveState({
@@ -39,6 +41,8 @@ class DriveState {
     this.isLoadingMore = false,
     this.transferProgress,
     this.transferLabel,
+    this.transferBytesSent = 0,
+    this.transferBytesTotal = 0,
     this.error,
   });
 
@@ -64,8 +68,11 @@ class DriveState {
     bool? isLoading,
     bool? isLoadingMore,
     double? transferProgress,
+    bool indeterminateTransfer = false,
     bool clearTransfer = false,
     String? transferLabel,
+    int? transferBytesSent,
+    int? transferBytesTotal,
     String? error,
     bool clearError = false,
   }) {
@@ -83,9 +90,15 @@ class DriveState {
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
       transferProgress: clearTransfer
           ? null
-          : (transferProgress ?? this.transferProgress),
+          : (indeterminateTransfer
+              ? null
+              : (transferProgress ?? this.transferProgress)),
       transferLabel:
           clearTransfer ? null : (transferLabel ?? this.transferLabel),
+      transferBytesSent:
+          clearTransfer ? 0 : (transferBytesSent ?? this.transferBytesSent),
+      transferBytesTotal:
+          clearTransfer ? 0 : (transferBytesTotal ?? this.transferBytesTotal),
       error: clearError ? null : (error ?? this.error),
     );
   }
@@ -337,7 +350,9 @@ class DriveNotifier extends StateNotifier<DriveState> {
           transferLabel: totalCount > 1
               ? 'Uploading ${i + 1}/$totalCount: $name'
               : 'Uploading $name',
-          transferProgress: 0.0,
+          indeterminateTransfer: true,
+          transferBytesSent: 0,
+          transferBytesTotal: 0,
           clearError: true,
         );
 
@@ -350,7 +365,12 @@ class DriveNotifier extends StateNotifier<DriveState> {
           onProgress: (sent, total) {
             final fileRatio = total > 0 ? (sent / total).clamp(0.0, 1.0) : 0.0;
             final overall = (i + fileRatio) / totalCount;
-            state = state.copyWith(transferProgress: overall);
+            state = state.copyWith(
+              transferProgress: sent > 0 || i > 0 ? overall : null,
+              indeterminateTransfer: sent == 0 && i == 0,
+              transferBytesSent: sent,
+              transferBytesTotal: total,
+            );
 
             final now = DateTime.now().millisecondsSinceEpoch;
             if (now - lastNotifMs > 450 || sent >= total) {
@@ -441,7 +461,9 @@ class DriveNotifier extends StateNotifier<DriveState> {
 
     state = state.copyWith(
       transferLabel: 'Downloading $filename',
-      transferProgress: 0.0,
+      indeterminateTransfer: true,
+      transferBytesSent: 0,
+      transferBytesTotal: 0,
       clearError: true,
     );
 
@@ -460,7 +482,12 @@ class DriveNotifier extends StateNotifier<DriveState> {
         exportSpec: exportSpec,
         onProgress: (received, total) {
           final ratio = total > 0 ? (received / total).clamp(0.0, 1.0) : null;
-          state = state.copyWith(transferProgress: ratio ?? 0.0);
+          state = state.copyWith(
+            transferProgress: ratio,
+            indeterminateTransfer: ratio == null,
+            transferBytesSent: received,
+            transferBytesTotal: total > 0 ? total : 0,
+          );
           final now = DateTime.now().millisecondsSinceEpoch;
           if (now - lastNotifMs > 450 || (total > 0 && received >= total)) {
             lastNotifMs = now;

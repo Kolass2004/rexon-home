@@ -44,6 +44,9 @@ class CloudState {
 
   bool get isAuthenticated => authMode != CloudAuthMode.none;
 
+  CloudUploadTask? get activeUpload =>
+      uploads.where((u) => !u.isComplete).firstOrNull;
+
   List<CloudFileItem> get filteredFiles {
     final q = query.trim().toLowerCase();
     return files.where((f) {
@@ -352,8 +355,14 @@ class CloudNotifier extends StateNotifier<CloudState> {
         customSlug: customSlug,
         onProgress: (sent, total) {
           if (total > 0) {
-            final ratio = sent / total;
-            updateTask((t) => t.copyWith(progress: ratio));
+            final ratio = (sent / total).clamp(0.0, 1.0);
+            updateTask(
+              (t) => t.copyWith(
+                sentBytes: sent,
+                progress: sent > 0 ? ratio : null,
+                indeterminate: sent == 0,
+              ),
+            );
             final pct = (ratio * 100).round().clamp(0, 100);
             TransferNotificationService.updateJob(
               id: taskId,
@@ -366,7 +375,9 @@ class CloudNotifier extends StateNotifier<CloudState> {
         },
       );
 
-      updateTask((t) => t.copyWith(progress: 1.0, isComplete: true));
+      updateTask(
+        (t) => t.copyWith(sentBytes: size, progress: 1.0, isComplete: true),
+      );
       await TransferNotificationService.finishJob(
         id: taskId,
         finishTitle: 'Cloud Upload Complete',

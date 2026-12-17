@@ -263,12 +263,30 @@ class DriveApiClient {
         );
       }
 
+      var streamedBytes = 0;
+      var lastEmitMs = 0;
+      onProgress?.call(0, fileSize);
+
+      final progressStream = file.openRead().map((chunk) {
+        streamedBytes += chunk.length;
+        final now = DateTime.now().millisecondsSinceEpoch;
+        if (now - lastEmitMs >= 80 || streamedBytes >= fileSize) {
+          lastEmitMs = now;
+          onProgress?.call(streamedBytes.clamp(0, fileSize), fileSize);
+        }
+        return chunk;
+      });
+
       final putRes = await _dio.put<Map<String, dynamic>>(
         uploadUrl,
-        data: file.openRead(),
+        data: progressStream,
         cancelToken: cancelToken,
         onSendProgress: (sent, total) {
-          onProgress?.call(sent, total > 0 ? total : fileSize);
+          final reported = sent > streamedBytes ? sent : streamedBytes;
+          onProgress?.call(
+            reported.clamp(0, total > 0 ? total : fileSize),
+            total > 0 ? total : fileSize,
+          );
         },
         options: Options(
           headers: <String, dynamic>{
@@ -277,6 +295,7 @@ class DriveApiClient {
           },
         ),
       );
+      onProgress?.call(fileSize, fileSize);
       return DriveFileItem.fromJson(putRes.data ?? const <String, dynamic>{});
     } catch (e) {
       if (e is DriveApiException) rethrow;

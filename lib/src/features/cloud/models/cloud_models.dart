@@ -149,7 +149,8 @@ class CloudUploadTask {
   final String id;
   final String filename;
   final int size;
-  final double progress;
+  final int sentBytes;
+  final double? progress;
   final bool isComplete;
   final String? error;
 
@@ -157,13 +158,16 @@ class CloudUploadTask {
     required this.id,
     required this.filename,
     required this.size,
-    this.progress = 0.0,
+    this.sentBytes = 0,
+    this.progress,
     this.isComplete = false,
     this.error,
   });
 
   CloudUploadTask copyWith({
+    int? sentBytes,
     double? progress,
+    bool indeterminate = false,
     bool? isComplete,
     String? error,
   }) {
@@ -171,7 +175,8 @@ class CloudUploadTask {
       id: id,
       filename: filename,
       size: size,
-      progress: progress ?? this.progress,
+      sentBytes: sentBytes ?? this.sentBytes,
+      progress: indeterminate ? null : (progress ?? this.progress),
       isComplete: isComplete ?? this.isComplete,
       error: error,
     );

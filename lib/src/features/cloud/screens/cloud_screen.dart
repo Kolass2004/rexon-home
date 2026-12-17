@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rexon_home/src/core/providers/settings_provider.dart';
 import 'package:rexon_home/src/core/services/share_upload_handler.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
+import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/features/cloud/models/cloud_models.dart';
 import 'package:rexon_home/src/features/cloud/providers/cloud_provider.dart';
 import 'package:rexon_home/src/features/cloud/widgets/api_keys_sheet.dart';
@@ -239,7 +240,9 @@ class _CloudScreenState extends ConsumerState<CloudScreen> {
                                             ? 'Failed'
                                             : u.isComplete
                                                 ? 'Done'
-                                                : '${(u.progress * 100).round()}%',
+                                                : (u.progress != null
+                                                    ? '${(u.progress! * 100).round()}%'
+                                                    : 'Uploading...'),
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w700,
@@ -253,6 +256,17 @@ class _CloudScreenState extends ConsumerState<CloudScreen> {
                                     ],
                                   ),
                                   if (!u.isComplete) ...[
+                                    if (u.size > 0) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        '${Formatters.formatBytes(u.sentBytes)} / ${Formatters.formatBytes(u.size)}',
+                                        style: TextStyle(
+                                          fontFamily: AppTheme.monoFont,
+                                          fontSize: 11,
+                                          color: rx.textMuted,
+                                        ),
+                                      ),
+                                    ],
                                     const SizedBox(height: 8),
                                     ClipRRect(
                                       borderRadius: BorderRadius.circular(999),

@@ -9,6 +9,7 @@ class ServiceLogoAvatar extends StatefulWidget {
   final String accountName;
   final String fallbackTitle;
   final double size;
+  final bool circular;
 
   const ServiceLogoAvatar({
     super.key,
@@ -16,6 +17,7 @@ class ServiceLogoAvatar extends StatefulWidget {
     required this.accountName,
     required this.fallbackTitle,
     this.size = 44,
+    this.circular = false,
   });
 
   @override
@@ -372,7 +374,8 @@ class _ServiceLogoAvatarState extends State<ServiceLogoAvatar> {
         padding: EdgeInsets.all(widget.size * 0.16),
         decoration: BoxDecoration(
           color: isDark ? const Color(0xFFF3F4F6) : Colors.white,
-          borderRadius: boxRadius,
+          shape: widget.circular ? BoxShape.circle : BoxShape.rectangle,
+          borderRadius: widget.circular ? null : boxRadius,
           border: Border.all(
             color: rx.border.withValues(alpha: isDark ? 0.25 : 0.7),
             width: 0.8,
@@ -396,14 +399,17 @@ class _ServiceLogoAvatarState extends State<ServiceLogoAvatar> {
         padding: EdgeInsets.all(widget.size * 0.16),
         decoration: BoxDecoration(
           color: isDark ? const Color(0xFFF3F4F6) : Colors.white,
-          borderRadius: boxRadius,
+          shape: widget.circular ? BoxShape.circle : BoxShape.rectangle,
+          borderRadius: widget.circular ? null : boxRadius,
           border: Border.all(
             color: rx.border.withValues(alpha: isDark ? 0.25 : 0.7),
             width: 0.8,
           ),
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(widget.size * 0.18),
+          borderRadius: BorderRadius.circular(
+            widget.circular ? widget.size * 0.4 : widget.size * 0.18,
+          ),
           child: Image.file(
             _faviconFile!,
             fit: BoxFit.contain,
@@ -418,7 +424,8 @@ class _ServiceLogoAvatarState extends State<ServiceLogoAvatar> {
       height: widget.size,
       decoration: BoxDecoration(
         color: badge.withValues(alpha: 0.14),
-        borderRadius: boxRadius,
+        shape: widget.circular ? BoxShape.circle : BoxShape.rectangle,
+        borderRadius: widget.circular ? null : boxRadius,
       ),
       alignment: Alignment.center,
       child: Text(

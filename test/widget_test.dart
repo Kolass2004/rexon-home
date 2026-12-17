@@ -16,6 +16,8 @@ import 'package:rexon_home/src/features/authenticator/widgets/service_logo_avata
 import 'package:rexon_home/src/features/blogs/models/blog_models.dart';
 import 'package:rexon_home/src/features/cloud/models/cloud_models.dart';
 import 'package:rexon_home/src/features/drive/models/drive_models.dart';
+import 'package:rexon_home/src/features/email/models/email_models.dart';
+import 'package:rexon_home/src/features/email/widgets/html_email_view.dart';
 import 'package:rexon_home/src/features/hermes/models/hermes_models.dart';
 import 'package:rexon_home/src/features/home/models/home_models.dart';
 import 'package:rexon_home/src/features/status/models/status_models.dart';
@@ -651,5 +653,114 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
       ),
       isTrue,
     );
+  });
+
+  test('EmailMessage.fromGmailJson parses nested MIME parts & HTML body', () {
+    final encodedPlain = encodeBase64UrlBytes(utf8.encode('Hello Rexon!'));
+    final encodedHtml = encodeBase64UrlBytes(
+      utf8.encode(
+        '<style>p{color:red}</style><p>Hello <b>Rexon</b>!</p><a href="https://rexonspace.in">Open site</a>',
+      ),
+    );
+    final msg = EmailMessage.fromGmailJson({
+      'id': 'msg_1',
+      'threadId': 'thr_1',
+      'labelIds': ['INBOX', 'UNREAD', 'STARRED'],
+      'internalDate': '1797500000000',
+      'snippet': 'Hello Rexon!',
+      'payload': {
+        'headers': [
+          {'name': 'From', 'value': '"Kolassrexon" <raniv2057@gmail.com>'},
+          {'name': 'To', 'value': 'me@rexonspace.in'},
+          {'name': 'Subject', 'value': 'Test Brief'},
+        ],
+        'mimeType': 'multipart/mixed',
+        'parts': [
+          {
+            'mimeType': 'multipart/alternative',
+            'parts': [
+              {
+                'mimeType': 'text/plain',
+                'body': {'data': encodedPlain},
+              },
+              {
+                'mimeType': 'text/html',
+                'body': {'data': encodedHtml},
+              },
+            ],
+          },
+          {
+            'filename': 'report.pdf',
+            'mimeType': 'application/pdf',
+            'body': {'attachmentId': 'att_42', 'size': 4096},
+          },
+        ],
+      },
+    });
+
+    expect(msg.isUnread, isTrue);
+    expect(msg.isStarred, isTrue);
+    expect(msg.senderDisplayName, 'Kolassrexon');
+    expect(msg.senderEmail, 'raniv2057@gmail.com');
+    expect(msg.plainBody, 'Hello Rexon!');
+    expect(msg.displayMarkdownBody, contains('**Rexon**'));
+    expect(msg.displayMarkdownBody, contains('[Open site](https://rexonspace.in)'));
+    expect(msg.attachments.length, 1);
+    expect(msg.attachments.first.filename, 'report.pdf');
+  });
+
+  test('EmailMessage resolves inline CID images & HTML document wrapper', () {
+    final htmlB64 = encodeBase64UrlBytes(
+      utf8.encode('<p>Logo:</p><img src="cid:logo_01@rexon">'),
+    );
+    final msg = EmailMessage.fromGmailJson({
+      'id': 'm_cid',
+      'threadId': 't_cid',
+      'payload': {
+        'mimeType': 'multipart/related',
+        'headers': [
+          {'name': 'Subject', 'value': 'CID Demo'},
+          {'name': 'From', 'value': 'Rexon <hello@rexonspace.in>'},
+        ],
+        'parts': [
+          {
+            'mimeType': 'text/html',
+            'body': {'data': htmlB64},
+          },
+          {
+            'filename': 'logo.png',
+            'mimeType': 'image/png',
+            'headers': [
+              {'name': 'Content-ID', 'value': '<logo_01@rexon>'},
+              {'name': 'Content-Disposition', 'value': 'inline'},
+            ],
+            'body': {'attachmentId': 'att_cid', 'size': 256},
+          },
+        ],
+      },
+    });
+
+    expect(msg.hasHtmlContent, isTrue);
+    expect(msg.visibleAttachments, isEmpty);
+    expect(msg.attachments.first.contentId, 'logo_01@rexon');
+    expect(msg.attachments.first.isInline, isTrue);
+
+    final resolvedHtml = msg.htmlWithResolvedCids({
+      'logo_01@rexon': 'data:image/png;base64,AAAA',
+    });
+    expect(resolvedHtml, contains('src="data:image/png;base64,AAAA"'));
+
+    final docFit = buildEmailWebDocument(rawHtml: resolvedHtml, darkMode: false);
+    expect(docFit, contains('id="rexon-stage"'));
+    expect(docFit, contains('RexonHeight'));
+    expect(docFit, contains('src="data:image/png;base64,AAAA"'));
+
+    final docDark = buildEmailWebDocument(rawHtml: resolvedHtml, darkMode: true);
+    expect(docDark, contains('invert(0.90)'));
+
+    final thread = EmailThread(id: 't_cid', messages: [msg]);
+    final restored = EmailThread.fromCacheJson(thread.toCacheJson());
+    expect(restored.id, 't_cid');
+    expect(restored.messages.first.htmlBody, msg.htmlBody);
   });
 }

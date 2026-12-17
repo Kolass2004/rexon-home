@@ -10,6 +10,7 @@ import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/features/drive/models/drive_models.dart';
 import 'package:rexon_home/src/features/drive/providers/drive_provider.dart';
+import 'package:rexon_home/src/features/drive/widgets/drive_transfer_banner.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -739,36 +740,8 @@ class _GoogleDriveScreenState extends ConsumerState<GoogleDriveScreen> {
                   // Active Transfer Banner
                   if (drive.isTransferring)
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                      child: OneUiCard(
-                        radius: 16,
-                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              drive.transferLabel ?? '',
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: rx.textPrimary,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            const SizedBox(height: 6),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(999),
-                              child: LinearProgressIndicator(
-                                value: drive.transferProgress,
-                                minHeight: 5,
-                                backgroundColor: rx.border,
-                                valueColor: AlwaysStoppedAnimation(rx.accent),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                      child: DriveTransferBanner(drive: drive),
                     ),
 
                   // Quota Summary Strip (subtle, on My Drive root)

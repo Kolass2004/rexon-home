@@ -589,10 +589,7 @@ class HomeNotifier extends StateNotifier<HomeState> {
           return '';
         }
 
-        final fromRaw = headerVal('From');
-        final sender = fromRaw.contains('<')
-            ? fromRaw.split('<').first.replaceAll('"', '').trim()
-            : fromRaw;
+        final fromRaw = headerVal('From').trim();
         final subject = headerVal('Subject').isEmpty
             ? '(No subject)'
             : headerVal('Subject');
@@ -613,7 +610,7 @@ class HomeNotifier extends StateNotifier<HomeState> {
             id: id,
             threadId: (data['threadId'] as String?) ?? '',
             subject: subject,
-            from: sender.isEmpty ? 'Unknown' : sender,
+            from: fromRaw.isEmpty ? 'Unknown' : fromRaw,
             snippet: _decodeHtmlEntities(rawSnippet),
             dateLabel: dateLabel,
             isUnread: labels.contains('UNREAD'),

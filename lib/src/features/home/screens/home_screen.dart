@@ -1,11 +1,14 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:rexon_home/src/core/providers/settings_provider.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/features/authenticator/providers/totp_provider.dart';
 import 'package:rexon_home/src/features/authenticator/screens/totp_home_screen.dart';
+import 'package:rexon_home/src/features/email/models/email_models.dart';
+import 'package:rexon_home/src/features/email/screens/email_detail_screen.dart';
+import 'package:rexon_home/src/features/email/screens/email_inbox_screen.dart';
+import 'package:rexon_home/src/features/email/widgets/email_sender_avatar.dart';
 import 'package:rexon_home/src/features/hermes/screens/hermes_chat_screen.dart';
 import 'package:rexon_home/src/features/home/models/home_models.dart';
 import 'package:rexon_home/src/features/home/providers/calendar_provider.dart';
@@ -14,10 +17,8 @@ import 'package:rexon_home/src/features/home/providers/home_provider.dart';
 import 'package:rexon_home/src/features/home/screens/calendar_screen.dart';
 import 'package:rexon_home/src/features/home/screens/weather_forecast_screen.dart';
 import 'package:rexon_home/src/features/home/widgets/calendar_event_widgets.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class HomeScreen extends ConsumerWidget {
-  static const _gmailChannel = MethodChannel('rexon_home/gmail');
   final VoidCallback onOpenSettings;
 
   const HomeScreen({
@@ -106,151 +107,30 @@ class HomeScreen extends ConsumerWidget {
     );
   }
 
+  void _openEmail(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const EmailInboxScreen()),
+    );
+  }
+
+  void _openMailDetail(BuildContext context, GmailMessageItem mail) {
+    final msg = EmailMessage(
+      id: mail.id,
+      threadId:
+          (mail.threadId != null && mail.threadId!.isNotEmpty) ? mail.threadId! : mail.id,
+      subject: mail.subject,
+      from: mail.from,
+      snippet: mail.snippet,
+      labelIds: [if (mail.isUnread) 'UNREAD', 'INBOX'],
+    );
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => EmailDetailScreen(initialMessage: msg)),
+    );
+  }
+
   ({String label, Color color}) _eventBadgeStyle(
       BuildContext context, CalendarEventItem ev, DateTime now) =>
       eventBadgeStyle(context, ev, now);
-
-  Future<void> _openInGmail(
-    ScaffoldMessengerState? messenger,
-    GmailMessageItem mail,
-    String? accountEmail,
-  ) async {
-    final url = mail.openUrl(accountEmail: accountEmail);
-    try {
-      await _gmailChannel.invokeMethod<bool>('openMail', {'url': url});
-    } catch (_) {
-      try {
-        final ok = await launchUrl(
-          Uri.parse(url),
-          mode: LaunchMode.externalApplication,
-        );
-        if (!ok) {
-          messenger?.showSnackBar(
-            const SnackBar(content: Text('Could not open Gmail link.')),
-          );
-        }
-      } catch (e) {
-        messenger?.showSnackBar(
-          SnackBar(content: Text('Could not open Gmail: $e')),
-        );
-      }
-    }
-  }
-
-  void _showMailDetail(
-      BuildContext context, GmailMessageItem mail, String? accountEmail) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (ctx) {
-        final rx = ctx.rx;
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(22, 4, 22, 24),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _SenderAvatar(sender: mail.from, size: 42),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _senderDisplayName(mail.from),
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: rx.textPrimary,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            mail.dateLabel,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: rx.textMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    OneUiPillBadge(
-                      label: mail.isUnread ? 'Unread' : 'Read',
-                      color: mail.isUnread ? rx.accent : rx.textMuted,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  mail.subject,
-                  style: TextStyle(
-                    fontFamily: AppTheme.headerFont,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: rx.textPrimary,
-                    letterSpacing: -0.2,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: rx.card,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Text(
-                    mail.snippet.isEmpty
-                        ? '(No preview available)'
-                        : mail.snippet,
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      height: 1.5,
-                      color: rx.textSecondary,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => Navigator.of(ctx).pop(),
-                        child: const Text('Close'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 2,
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          final messenger = ScaffoldMessenger.maybeOf(context);
-                          Navigator.of(ctx).pop();
-                          _openInGmail(messenger, mail, accountEmail);
-                        },
-                        icon: const Icon(Icons.open_in_new_rounded, size: 17),
-                        label: const Text('Open in Gmail'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -442,6 +322,7 @@ class HomeScreen extends ConsumerWidget {
                       mailCount: home.mails.length,
                       unreadCount: unreadCount,
                       onTapSchedule: () => _openCalendar(context),
+                      onTapInbox: () => _openEmail(context),
                     ),
 
                     const SizedBox(height: 12),
@@ -552,6 +433,8 @@ class HomeScreen extends ConsumerWidget {
                       trailing: hasGoogle
                           ? '$unreadCount unread of ${home.mails.length}'
                           : null,
+                      actionLabel: 'View email',
+                      onActionTap: () => _openEmail(context),
                     ),
                     const SizedBox(height: 10),
                     _buildMailsCard(context, ref, home, googleAuth),
@@ -702,8 +585,7 @@ class HomeScreen extends ConsumerWidget {
               ),
             _MailRow(
               mail: home.mails[i],
-              onTap: () =>
-                  _showMailDetail(context, home.mails[i], auth.effectiveEmail),
+              onTap: () => _openMailDetail(context, home.mails[i]),
             ),
           ],
         ],
@@ -976,6 +858,7 @@ class _DayKpiStrip extends StatelessWidget {
   final int mailCount;
   final int unreadCount;
   final VoidCallback? onTapSchedule;
+  final VoidCallback? onTapInbox;
 
   const _DayKpiStrip({
     required this.isSignedIn,
@@ -985,6 +868,7 @@ class _DayKpiStrip extends StatelessWidget {
     required this.mailCount,
     required this.unreadCount,
     this.onTapSchedule,
+    this.onTapInbox,
   });
 
   @override
@@ -1039,6 +923,7 @@ class _DayKpiStrip extends StatelessWidget {
             value: isSignedIn ? '$mailCount' : '--',
             status: mailStatus,
             statusColor: mailColor,
+            onTap: onTapInbox,
           ),
         ),
       ],
@@ -1256,7 +1141,7 @@ class _MailRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
         child: Row(
           children: [
-            _SenderAvatar(sender: mail.from, size: 42),
+            EmailSenderAvatar(fromRaw: mail.from, size: 42),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -1332,46 +1217,6 @@ String _senderDisplayName(String raw) {
     if (name.isNotEmpty) return name;
   }
   return raw;
-}
-
-class _SenderAvatar extends StatelessWidget {
-  final String sender;
-  final double size;
-
-  const _SenderAvatar({required this.sender, required this.size});
-
-  static const _palette = [
-    Color(0xFF3E82F7),
-    Color(0xFF1DB974),
-    Color(0xFFE58E26),
-    Color(0xFF8B6AF8),
-    Color(0xFF00A8B5),
-    Color(0xFFE05263),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final name = _senderDisplayName(sender);
-    final letter = name.isNotEmpty ? name[0].toUpperCase() : '?';
-    final color = _palette[name.hashCode.abs() % _palette.length];
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.16),
-        shape: BoxShape.circle,
-      ),
-      alignment: Alignment.center,
-      child: Text(
-        letter,
-        style: TextStyle(
-          fontSize: size * 0.42,
-          fontWeight: FontWeight.w700,
-          color: color,
-        ),
-      ),
-    );
-  }
 }
 
 class _SectionHeader extends StatelessWidget {

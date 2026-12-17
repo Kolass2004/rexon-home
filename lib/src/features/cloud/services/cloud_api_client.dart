@@ -237,10 +237,26 @@ class CloudApiClient {
     final r2Key = presign['r2Key'] as String;
     final assignedSlug = presign['slug'] as String;
 
-    // Direct PUT to Cloudflare R2 presigned URL
+    // Direct PUT to Cloudflare R2 presigned URL with guaranteed chunk progress.
+    var streamedBytes = 0;
+    var lastEmitMs = 0;
+    onProgress?.call(0, fileSize);
+
+    final Stream<List<int>> bodyStream = fileSize == 0
+        ? const Stream<List<int>>.empty()
+        : file.openRead().map((chunk) {
+            streamedBytes += chunk.length;
+            final now = DateTime.now().millisecondsSinceEpoch;
+            if (now - lastEmitMs >= 80 || streamedBytes >= fileSize) {
+              lastEmitMs = now;
+              onProgress?.call(streamedBytes.clamp(0, fileSize), fileSize);
+            }
+            return chunk;
+          });
+
     final putRes = await _dio.put(
       uploadUrl,
-      data: file.openRead(),
+      data: bodyStream,
       options: Options(
         headers: {
           Headers.contentTypeHeader: contentType,
@@ -248,8 +264,16 @@ class CloudApiClient {
         },
         validateStatus: (s) => s != null && s < 500,
       ),
-      onSendProgress: onProgress,
+      onSendProgress: (sent, total) {
+        final effectiveTotal = total > 0 ? total : fileSize;
+        final reported = sent > streamedBytes ? sent : streamedBytes;
+        onProgress?.call(
+          reported.clamp(0, effectiveTotal),
+          effectiveTotal,
+        );
+      },
     );
+    onProgress?.call(fileSize, fileSize);
 
     if (putRes.statusCode == null ||
         putRes.statusCode! < 200 ||

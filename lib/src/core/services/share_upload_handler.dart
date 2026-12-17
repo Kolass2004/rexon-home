@@ -8,6 +8,7 @@ import 'package:rexon_home/src/features/cloud/providers/cloud_provider.dart';
 import 'package:rexon_home/src/features/cloud/widgets/upload_dialog.dart';
 import 'package:rexon_home/src/features/drive/models/drive_models.dart';
 import 'package:rexon_home/src/features/drive/providers/drive_provider.dart';
+import 'package:rexon_home/src/features/drive/widgets/drive_transfer_banner.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
 import 'package:rexon_home/src/features/home/services/background_sync_service.dart';
 import 'package:rexon_home/src/features/sftp/models/connection_config.dart';
@@ -363,85 +364,107 @@ Future<void> _handleCloudShare(
 
   await showDialog<void>(
     context: context,
-    builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setDialogState) {
-        final rx = ctx.rx;
-        return AlertDialog(
-          title: const Text('Upload to Rexon Cloud'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '${files.length} files (${Formatters.formatBytes(files.fold<int>(0, (s, f) => s + f.size))})',
-                style: TextStyle(fontSize: 13, color: rx.textPrimary),
+    builder: (ctx) => Consumer(
+      builder: (ctx, dialogRef, _) {
+        final activeCloudUpload = dialogRef.watch(cloudProvider).activeUpload;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final rx = ctx.rx;
+            return AlertDialog(
+              title: const Text('Upload to Rexon Cloud'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '${files.length} files (${Formatters.formatBytes(files.fold<int>(0, (s, f) => s + f.size))})',
+                    style: TextStyle(fontSize: 13, color: rx.textPrimary),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    activeTrackColor: rx.accent,
+                    title: Text(
+                      'Public short links',
+                      style: TextStyle(fontSize: 13.5, color: rx.textPrimary),
+                    ),
+                    value: isPublic,
+                    onChanged: uploading
+                        ? null
+                        : (v) => setDialogState(() => isPublic = v),
+                  ),
+                  if (uploading) ...[
+                    const SizedBox(height: 10),
+                    OneUiTransferBanner(
+                      label: activeCloudUpload != null
+                          ? 'Uploading ${activeCloudUpload.filename}'
+                          : 'Preparing upload...',
+                      progress: activeCloudUpload?.progress,
+                      bytesSent: activeCloudUpload?.sentBytes ?? 0,
+                      bytesTotal: activeCloudUpload?.size ?? 0,
+                      accentColor: rx.accent,
+                      embedded: true,
+                    ),
+                  ],
+                  if (error != null)
+                    Text(error!,
+                        style: TextStyle(fontSize: 12, color: rx.danger)),
+                ],
               ),
-              const SizedBox(height: 8),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                activeTrackColor: rx.accent,
-                title: Text(
-                  'Public short links',
-                  style: TextStyle(fontSize: 13.5, color: rx.textPrimary),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: Text(uploading ? 'Background' : 'Cancel'),
                 ),
-                value: isPublic,
-                onChanged: uploading
-                    ? null
-                    : (v) => setDialogState(() => isPublic = v),
-              ),
-              if (error != null)
-                Text(error!,
-                    style: TextStyle(fontSize: 12, color: rx.danger)),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: uploading ? null : () => Navigator.of(ctx).pop(),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton.icon(
-              onPressed: uploading
-                  ? null
-                  : () async {
-                      setDialogState(() {
-                        uploading = true;
-                        error = null;
-                      });
-                      try {
-                        for (final f in files) {
-                          await ref.read(cloudProvider.notifier).uploadLocalFile(
-                                file: File(f.path),
-                                filename: f.name,
-                                isPublic: isPublic,
+                ElevatedButton.icon(
+                  onPressed: uploading
+                      ? null
+                      : () async {
+                          setDialogState(() {
+                            uploading = true;
+                            error = null;
+                          });
+                          try {
+                            for (final f in files) {
+                              await ref
+                                  .read(cloudProvider.notifier)
+                                  .uploadLocalFile(
+                                    file: File(f.path),
+                                    filename: f.name,
+                                    isPublic: isPublic,
+                                  );
+                            }
+                            if (ctx.mounted) Navigator.of(ctx).pop();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                      'Uploaded ${files.length} files to Cloud'),
+                                ),
                               );
-                        }
-                        if (ctx.mounted) Navigator.of(ctx).pop();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                  'Uploaded ${files.length} files to Cloud'),
-                            ),
-                          );
-                        }
-                      } catch (e) {
-                        setDialogState(() {
-                          uploading = false;
-                          error = e.toString();
-                        });
-                      }
-                    },
-              icon: uploading
-                  ? SizedBox(
-                      width: 15,
-                      height: 15,
-                      child: CircularProgressIndicator(
-                          strokeWidth: 2, color: rx.onAccent),
-                    )
-                  : const Icon(Icons.cloud_upload_outlined, size: 17),
-              label: Text(uploading ? 'Uploading...' : 'Upload All'),
-            ),
-          ],
+                            }
+                          } catch (e) {
+                            if (ctx.mounted) {
+                              setDialogState(() {
+                                uploading = false;
+                                error = e.toString();
+                              });
+                            }
+                          }
+                        },
+                  icon: uploading
+                      ? SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: rx.onAccent),
+                        )
+                      : const Icon(Icons.cloud_upload_outlined, size: 17),
+                  label: Text(uploading ? 'Uploading...' : 'Upload All'),
+                ),
+              ],
+            );
+          },
         );
       },
     ),

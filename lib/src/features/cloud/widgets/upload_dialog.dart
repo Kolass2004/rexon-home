@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/features/cloud/providers/cloud_provider.dart';
+import 'package:rexon_home/src/features/drive/widgets/drive_transfer_banner.dart';
 
 Future<void> showCloudUploadDialog(
   BuildContext context,
@@ -118,6 +119,8 @@ class _CloudUploadDialogState extends ConsumerState<_CloudUploadDialog> {
   @override
   Widget build(BuildContext context) {
     final rx = context.rx;
+    final activeUpload = ref.watch(cloudProvider).activeUpload;
+
     return AlertDialog(
       title: const Text('Upload to Rexon Cloud'),
       content: SingleChildScrollView(
@@ -170,6 +173,19 @@ class _CloudUploadDialogState extends ConsumerState<_CloudUploadDialog> {
               onChanged:
                   _uploading ? null : (v) => setState(() => _isPublic = v),
             ),
+            if (_uploading) ...[
+              const SizedBox(height: 12),
+              OneUiTransferBanner(
+                label: activeUpload != null
+                    ? 'Uploading ${activeUpload.filename}'
+                    : 'Uploading ${_filename ?? 'file'}...',
+                progress: activeUpload?.progress,
+                bytesSent: activeUpload?.sentBytes ?? 0,
+                bytesTotal: activeUpload?.size ?? _size,
+                accentColor: rx.accent,
+                embedded: true,
+              ),
+            ],
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!, style: TextStyle(color: rx.danger, fontSize: 12.5)),
@@ -179,8 +195,8 @@ class _CloudUploadDialogState extends ConsumerState<_CloudUploadDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: _uploading ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(_uploading ? 'Background' : 'Cancel'),
         ),
         ElevatedButton.icon(
           onPressed: _uploading ? null : _upload,

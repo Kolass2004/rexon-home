@@ -14,6 +14,7 @@ import 'package:rexon_home/src/features/cloud/screens/cloud_screen.dart';
 import 'package:rexon_home/src/features/cloud/widgets/upload_dialog.dart';
 import 'package:rexon_home/src/features/drive/providers/drive_provider.dart';
 import 'package:rexon_home/src/features/drive/screens/google_drive_screen.dart';
+import 'package:rexon_home/src/features/drive/widgets/drive_transfer_banner.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
 import 'package:rexon_home/src/features/sftp/providers/discovery_provider.dart';
 import 'package:rexon_home/src/features/sftp/providers/local_storage_provider.dart';
@@ -303,6 +304,17 @@ class FilesHubScreen extends ConsumerWidget {
                       ],
                     ),
                   ],
+                  if (cloud.activeUpload != null) ...[
+                    const SizedBox(height: 14),
+                    OneUiTransferBanner(
+                      label: 'Uploading ${cloud.activeUpload!.filename}',
+                      progress: cloud.activeUpload!.progress,
+                      bytesSent: cloud.activeUpload!.sentBytes,
+                      bytesTotal: cloud.activeUpload!.size,
+                      accentColor: rx.accent,
+                      embedded: true,
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   Row(
                     children: [
@@ -456,6 +468,10 @@ class FilesHubScreen extends ConsumerWidget {
                       ),
                     ],
                   ],
+                  if (drive.isTransferring) ...[
+                    const SizedBox(height: 14),
+                    DriveTransferBanner(drive: drive, embedded: true),
+                  ],
                   const SizedBox(height: 16),
                   Row(
                     children: [
@@ -475,8 +491,10 @@ class FilesHubScreen extends ConsumerWidget {
                       if (driveAuthorized) ...[
                         const SizedBox(width: 10),
                         FilledButton.tonalIcon(
-                          onPressed: () =>
-                              unawaited(_quickUploadDrive(context, ref)),
+                          onPressed: drive.isTransferring
+                              ? null
+                              : () =>
+                                  unawaited(_quickUploadDrive(context, ref)),
                           style: FilledButton.styleFrom(
                             backgroundColor: const Color(0xFF0F9D58)
                                 .withValues(alpha: 0.14),

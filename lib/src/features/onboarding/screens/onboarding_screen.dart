@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/providers/settings_provider.dart';
+import 'package:rexon_home/src/core/services/app_reset_service.dart';
 import 'package:rexon_home/src/core/services/firebase_sync_service.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/features/cloud/providers/cloud_provider.dart';
@@ -149,10 +150,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   Future<void> _switchAccount() async {
-    await Future.wait([
-      ref.read(cloudProvider.notifier).signOut(),
-      ref.read(googleAuthProvider.notifier).signOut(),
-    ]);
+    await AppResetService.performFullLogout(ref);
   }
 
   Future<void> _connectCloud() async {

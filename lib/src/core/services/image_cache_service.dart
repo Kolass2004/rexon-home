@@ -46,6 +46,23 @@ class ImageCacheService {
 
   static File? getMemoryCached(String url) => _memoryFiles[url];
 
+  /// Clears both in-memory image caches and the on-disk image cache directory.
+  static Future<void> clearAll() async {
+    _memoryFiles.clear();
+    _inFlight.clear();
+    try {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+    } catch (_) {}
+    try {
+      final dir = _cacheDir ?? await _getCacheDir();
+      if (await dir.exists()) {
+        await dir.delete(recursive: true);
+      }
+      _cacheDir = null;
+    } catch (_) {}
+  }
+
   static Future<File?> getOrFetch(String url) async {
     if (!url.startsWith('http')) return null;
 

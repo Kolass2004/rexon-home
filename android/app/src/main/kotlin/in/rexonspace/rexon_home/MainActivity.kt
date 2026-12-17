@@ -181,6 +181,38 @@ class MainActivity : FlutterFragmentActivity() {
             "getSyncStatus" -> {
               result.success(HomeBackgroundSync.getStatus(applicationContext))
             }
+            "clearAllLocalData" -> {
+              try {
+                HomeBackgroundSync.configure(
+                    applicationContext,
+                    null,
+                    false,
+                    null,
+                    null,
+                    null,
+                )
+                applicationContext
+                    .getSharedPreferences("rexon_home_sync", Context.MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .commit()
+                applicationContext
+                    .getSharedPreferences("rexon_home_widgets", Context.MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .commit()
+                RexonWidgets.updateWeatherWidgets(applicationContext)
+                RexonWidgets.updateStatusWidgets(applicationContext)
+                RexonWidgets.updateHermesWidgets(applicationContext)
+                RexonWidgets.updateCalendarWidgets(applicationContext)
+                cacheDir?.listFiles()?.forEach { f ->
+                  try {
+                    f.deleteRecursively()
+                  } catch (_: Exception) {}
+                }
+              } catch (_: Exception) {}
+              result.success(true)
+            }
             else -> result.notImplemented()
           }
         }

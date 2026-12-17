@@ -167,6 +167,12 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       isLoaded: true,
     ));
   }
+
+  /// Resets in-memory settings cleanly after full local storage wipe on logout
+  /// without writing anything back to disk.
+  void resetForFullLogout() {
+    state = const AppSettings(onboardingCompleted: false, isLoaded: true);
+  }
 }
 
 final settingsProvider =

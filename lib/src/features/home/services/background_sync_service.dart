@@ -76,6 +76,13 @@ class BackgroundSyncService {
     }
   }
 
+  /// Clears native Android sync preferences, widget snapshots, and temp caches.
+  static Future<void> clearAllLocalData() async {
+    try {
+      await _channel.invokeMethod('clearAllLocalData');
+    } catch (_) {}
+  }
+
   static Future<({bool enabled, DateTime? lastSync, bool hasPermission})>
       getStatus() async {
     try {

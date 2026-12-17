@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:rexon_home/main.dart';
 import 'package:rexon_home/src/core/providers/settings_provider.dart';
+import 'package:rexon_home/src/core/services/app_reset_service.dart';
 import 'package:rexon_home/src/core/services/firebase_sync_service.dart';
 import 'package:rexon_home/src/core/services/image_cache_service.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
@@ -1308,9 +1309,9 @@ class _GoogleAccountSettingsPage extends ConsumerWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Sign out of Google?'),
+        title: const Text('Sign out & reset app?'),
         content: Text(
-          'You will be signed out of $emailLabel and Rexon Cloud, and returned to the welcome screen. Your data stays backed up in Firestore.',
+          'Signing out of $emailLabel will clear all local app data, caches, and saved sessions from this device. Your synced data stays safely backed up in Firestore.',
         ),
         actions: [
           TextButton(
@@ -1320,7 +1321,7 @@ class _GoogleAccountSettingsPage extends ConsumerWidget {
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: rx.danger),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Sign out'),
+            child: const Text('Sign out & reset'),
           ),
         ],
       ),
@@ -1328,13 +1329,7 @@ class _GoogleAccountSettingsPage extends ConsumerWidget {
 
     if (confirmed != true) return;
 
-    ref.read(skipAutoOnboardingBypassProvider.notifier).state = false;
-    rootNavigatorKey.currentState?.popUntil((route) => route.isFirst);
-    await ref.read(settingsProvider.notifier).setOnboardingCompleted(false);
-    await Future.wait([
-      ref.read(cloudProvider.notifier).signOut(),
-      ref.read(googleAuthProvider.notifier).signOut(),
-    ]);
+    await AppResetService.performFullLogout(ref);
   }
 }
 

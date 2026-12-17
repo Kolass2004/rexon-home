@@ -19,17 +19,17 @@ Daily Brief • Calendar & Email • Encrypted 2FA Vault • Hermes AI • Blogs
 
 ## Overview
 
-**Rexon Home** unifies personal productivity, homelab monitoring, AI assistance, encrypted 2FA authentication, cloud storage (Google Drive & Cloudflare R2), and native LAN/WAN SFTP transfers inside a **Samsung One UI–inspired** Android application with **System / Light / Dark** theme support and `GoogleSans` typography.
+**Rexon Home** unifies personal productivity, homelab monitoring, AI assistance, encrypted 2FA authentication, cloud storage (Google Drive & Cloudflare R2), and native LAN/WAN SFTP transfers inside a clean, modern Android application with **System / Light / Dark** theme support and `GoogleSans` typography.
 
 It consolidates multiple standalone services into five clean tabs:
 
 | Tab | Module | What It Does |
 | :--- | :--- | :--- |
-| **Brief** | Daily Brief, Calendar, Email, 2FA & Hermes | Weather (`48h` hourly curve & UV), full **Calendar** (`Year / Month / Week / Day`), One UI **Email** client (`Gmail API v1`), encrypted **Rexon Authenticator** vault, and **Hermes AI** multimodal chat |
+| **Brief** | Daily Brief, Calendar, Email, 2FA & Hermes | Weather (`48h` hourly curve & UV), full **Calendar** (`Year / Month / Week / Day`), full **Email** client (`Gmail API v1`), encrypted **Rexon Authenticator** vault, and **Hermes AI** multimodal chat |
 | **Blogs** | Editorial Feed | Cached article feed from `rexonspace.in/blogs` with topic filters, search, offline image cache, Markdown reader, and working internal backlinks |
 | **Status** | Server Care | Live service availability, CPU/Memory/Disk/Power telemetry, high-temperature alerts, interactive CPU/RAM chart, and 5s outage grace handling |
 | **Files** | Unified Storage Hub | Integrates **Rexon Cloud (Cloudflare R2)**, **Google Drive (API v3)**, and **Rust SFTP** with live in-app upload/download progress bars, transfer queue, and local `Download` storage |
-| **Settings** | Config, Sync & Reset | Categorized One UI settings, System/Light/Dark switcher, Google profile photo sync, **1-minute** background sync, confirmation-guarded full app logout reset, and permissions |
+| **Settings** | Config, Sync & Reset | Categorized settings, System/Light/Dark switcher, Google profile photo sync, **1-minute** background sync, confirmation-guarded full app logout reset, and permissions |
 
 ---
 
@@ -105,14 +105,14 @@ It consolidates multiple standalone services into five clean tabs:
 
 ## Key Capabilities
 
-- **One UI Onboarding, Auth Gate & Full Logout Reset**
+- **Minimal Onboarding, Auth Gate & Full Logout Reset**
   - Soft multi-stop gradient onboarding (`OnboardingScreen`) requiring **Google Sign-In** before entering the app.
   - Automatically checks Firestore (`rexon_home_chat_history`, `rexon_home_sftp_credentials`, `rexon_home_totp_vault`) on login and takes returning users straight to the Home screen while restoring synced profiles.
   - Confirmation-guarded logout in Settings (`AppResetService`) disconnects Google, Firebase Auth, Rexon Cloud, and SFTP sessions, clears all `FlutterSecureStorage` keys, image/disk caches, and native preferences/widgets, and resets back to onboarding.
 - **Now Brief Home, Weather & Full Calendar**
   - Personalized time-of-day greeting using cached Google account display name & profile avatar, weather card with humidity, wind speed, UV index, and scrollable 48-hour forecast curve (`Today / Tomorrow / Now -> Next`).
   - Full **Calendar** (`Year`, `Month` with fluid spring-physics event sheet, `Week`, and `Day` views with daily hero artwork) accessible via both the **Schedule** KPI card and **View calendar** button.
-- **One UI Email Client (Gmail REST API v1)**
+- **Integrated Email Client (Gmail REST API v1)**
   - Accessible directly from the Home **Inbox today** card, **View email** button, or tapping any email preview.
   - Supports `Inbox`, `Unread`, `Starred`, `Sent`, `Drafts`, and `Trash` folders, live search, swipe-to-archive/restore/trash, star/read toggles, and multi-folder + full-thread caching with background prefetching.
   - Full-width HTML email rendering (`HtmlEmailView` powered by `webview_flutter`) with proportional fit scaling, Dark tint toggle, resolved inline `cid:` & remote images, photo attachment previews with pinch-to-zoom, and **Reply / Reply All / Forward / Compose** with file attachments.
@@ -124,11 +124,11 @@ It consolidates multiple standalone services into five clean tabs:
   - OpenAI-compatible streaming client with multi-session drawer (`Chats` and `Cron` tabs), model selector, Markdown code blocks (`JetBrainsMono`), image/document attachments, native voice recording & playback, background completion notifications, and isolated Firestore history sync (`rexon_home_chat_history`).
 - **Google Drive, Rexon Cloud (R2) & Rust SFTP**
   - **Google Drive (API v3)**: Folder browsing with breadcrumbs, search & filters (`My Drive`, `All Files`, `Starred`, `Shared`, `Recent`, `Trash`), quota bar, resumable streaming uploads, Workspace doc export/download to `Downloads`, rename, star, trash/restore/delete, and public share links.
-  - **Rexon Cloud (R2)**: Presigned R2 uploads with live in-app percentage & byte progress bars (`OneUiTransferBanner`) inside upload dialogs, Files hub card, Cloud browser, and Android Share sheet, plus public/private visibility toggles and short slugs.
+  - **Rexon Cloud (R2)**: Presigned R2 uploads with live in-app percentage & byte progress bars inside upload dialogs, Files hub card, Cloud browser, and Android Share sheet, plus public/private visibility toggles and short slugs.
   - **Rust SFTP Engine**: Native `russh` + `russh-sftp` (`tokio`) via `flutter_rust_bridge` with concurrent LAN `:22` discovery, dual-pane browser, file ops, and wake-locked background transfers (`TransferForegroundService`).
 - **Android System Integrations & Widgets**
   - **Share Sheet Targets**: Direct targets for **Upload to Cloud**, **Upload to Google Drive**, **Upload to SFTP**, or destination picker inside **Rexon Home**.
-  - **Home Screen Widgets** (`RexonWidgets.kt`): Rounded One UI widgets for Weather, Server Status, Hermes AI, and Today's Calendar across compact, square, medium, and large sizes.
+  - **Home Screen Widgets** (`RexonWidgets.kt`): Rounded Android home widgets for Weather, Server Status, Hermes AI, and Today's Calendar across compact, square, medium, and large sizes.
   - **1-Minute Background Sync** (`HomeBackgroundSync.kt`, `SyncAlarmReceiver.kt`, `BootReceiver.kt`): Periodic alerts for upcoming (`30m`) and ended calendar events, new mail, new blog posts, and Hermes cron updates.
 
 ---
@@ -147,18 +147,18 @@ rexon-home/
 │   ├── core/
 │   │   ├── providers/                # Persisted AppSettings, ThemeMode & onboarding state
 │   │   ├── services/                 # Firebase sync, full reset, image cache, widget & share bridges
-│   │   ├── theme/app_theme.dart      # RexonColors (Light/Dark) & OneUiCard primitives
+│   │   ├── theme/app_theme.dart      # RexonColors (Light/Dark) & shared card primitives
 │   │   └── widgets/                  # Markdown block renderer with anchors & backlinks
 │   └── features/
 │       ├── authenticator/            # Biometric lock, QR/migration import, AES-256-GCM TOTP vault
-│       ├── blogs/                    # Blog feed, cache & One UI article reader
+│       ├── blogs/                    # Blog feed, cache & distraction-free article reader
 │       ├── cloud/                    # R2 auth, storage metrics, live progress & file ops
 │       ├── drive/                    # Google Drive REST v3 browser, resumable uploads & exports
 │       ├── email/                    # Gmail REST v1 client, HTML WebView, sender avatars & compose
 │       ├── files/                    # Unified Cloud + Drive + SFTP + Downloads hub
 │       ├── hermes/                   # AI chat UI, voice notes & session sync
 │       ├── home/                     # Brief home, 48h forecast & full Year/Month/Week/Day Calendar
-│       ├── onboarding/               # Minimal One UI gradient onboarding & Firestore bypass
+│       ├── onboarding/               # Minimal gradient onboarding & Firestore bypass
 │       ├── settings/                 # Categorized settings, sync controls & full logout reset
 │       ├── sftp/                     # Host discovery, dual-pane browser & transfer queue
 │       └── status/                   # Live service care cards & telemetry chart

@@ -67,13 +67,18 @@ class StatusScreen extends ConsumerWidget {
         onRefresh: () => ref.read(statusProvider.notifier).fetchStatus(),
         color: rx.accent,
         backgroundColor: rx.surface,
-        child: _buildBody(context, statusState, data),
+        child: _buildBody(context, ref, statusState, settings, data),
       ),
     );
   }
 
   Widget _buildBody(
-      BuildContext context, StatusState statusState, dynamic data) {
+    BuildContext context,
+    WidgetRef ref,
+    StatusState statusState,
+    AppSettings settings,
+    dynamic data,
+  ) {
     final rx = context.rx;
     final isDark = context.isDark;
 
@@ -84,67 +89,15 @@ class StatusScreen extends ConsumerWidget {
     }
 
     if (statusState.error != null) {
-      return ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          const SizedBox(height: 36),
-          OneUiCard(
-            radius: 26,
-            border: BorderSide(color: rx.danger.withValues(alpha: 0.45)),
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              children: [
-                Container(
-                  width: 60,
-                  height: 60,
-                  decoration: BoxDecoration(
-                    color: rx.danger.withValues(alpha: 0.14),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.engineering_rounded,
-                      size: 30, color: rx.danger),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  'Server Down for Maintenance',
-                  textAlign: TextAlign.center,
-                  style: AppTheme.headerStyle(
-                    fontSize: 20,
-                    color: rx.danger,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  statusState.error!,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: rx.textSecondary,
-                    fontSize: 13,
-                    height: 1.45,
-                  ),
-                ),
-                if (statusState.lastRefreshed != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    'Last healthy response: ${Formatters.formatClockTime(statusState.lastRefreshed!)}',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: rx.textMuted, fontSize: 12),
-                  ),
-                ],
-                const SizedBox(height: 20),
-                Consumer(
-                  builder: (_, ref, _) => ElevatedButton.icon(
-                    onPressed: statusState.isLoading
-                        ? null
-                        : () => ref.read(statusProvider.notifier).fetchStatus(),
-                    icon: const Icon(Icons.refresh_rounded, size: 17),
-                    label: const Text('Retry connection'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+      return _MaintenanceView(
+        statusState: statusState,
+        settings: settings,
+        onRetry: () => ref.read(statusProvider.notifier).fetchStatus(),
+        onTogglePolling: () {
+          ref
+              .read(settingsProvider.notifier)
+              .setStatusPollSeconds(settings.statusPollSeconds > 0 ? 0 : 2);
+        },
       );
     }
 
@@ -273,6 +226,329 @@ class StatusScreen extends ConsumerWidget {
                 : null,
           ),
       ],
+    );
+  }
+}
+
+class _MaintenanceView extends StatelessWidget {
+  final StatusState statusState;
+  final AppSettings settings;
+  final VoidCallback onRetry;
+  final VoidCallback onTogglePolling;
+
+  const _MaintenanceView({
+    required this.statusState,
+    required this.settings,
+    required this.onRetry,
+    required this.onTogglePolling,
+  });
+
+  String _friendlyErrorSummary(String raw) {
+    final lower = raw.toLowerCase();
+    if (lower.contains('500') ||
+        lower.contains('502') ||
+        lower.contains('503') ||
+        lower.contains('504')) {
+      return 'The API gateway or backend service returned a temporary server error.';
+    }
+    if (lower.contains('timeout') || lower.contains('timed out')) {
+      return 'The server took too long to respond. It may be restarting or under heavy load.';
+    }
+    if (lower.contains('socket') ||
+        lower.contains('connection') ||
+        lower.contains('host lookup')) {
+      return 'Unable to reach the server host. Check your network or server tunnel.';
+    }
+    return raw;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    final isDark = context.isDark;
+    final statusUri = Uri.tryParse(settings.normalizedStatusUrl);
+    final hostLabel =
+        (statusUri?.host.isNotEmpty == true) ? statusUri!.host : settings.normalizedStatusUrl;
+    final rawError = statusState.error ?? 'Service temporarily unavailable';
+    final pollLabel = settings.statusPollSeconds > 0
+        ? 'Every ${settings.statusPollSeconds}s'
+        : 'Paused';
+    final lastSeenLabel = statusState.lastRefreshed != null
+        ? Formatters.formatClockTime(statusState.lastRefreshed!)
+        : 'Not reached yet';
+
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
+      children: [
+        // Warm One UI Device Care Maintenance Hero Card
+        OneUiCard(
+          radius: 28,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: isDark
+                ? [
+                    const Color(0xFF2B1C1E),
+                    const Color(0xFF221A20),
+                    rx.surface,
+                  ]
+                : [
+                    const Color(0xFFFFF1F0),
+                    const Color(0xFFFFF6ED),
+                    rx.surface,
+                  ],
+          ),
+          padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: rx.warning.withValues(alpha: isDark ? 0.18 : 0.15),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Icon(
+                      Icons.engineering_rounded,
+                      size: 28,
+                      color: rx.warning,
+                    ),
+                  ),
+                  const Spacer(),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: rx.danger.withValues(alpha: 0.13),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: rx.danger,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Maintenance',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: rx.danger,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              Text(
+                'Server down for maintenance',
+                style: AppTheme.headerStyle(
+                  fontSize: 22,
+                  color: rx.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _friendlyErrorSummary(rawError),
+                style: TextStyle(
+                  fontSize: 13.5,
+                  height: 1.45,
+                  color: rx.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: statusState.isLoading ? null : onRetry,
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size(0, 50),
+                    shape: const StadiumBorder(),
+                  ),
+                  icon: statusState.isLoading
+                      ? SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: rx.onAccent,
+                          ),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text(
+                    statusState.isLoading ? 'Checking server...' : 'Check again',
+                    style: const TextStyle(fontSize: 15),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 16),
+
+        // Grouped One UI Diagnostics Card
+        Padding(
+          padding: const EdgeInsets.only(left: 8, bottom: 8),
+          child: Text(
+            'Diagnostics',
+            style: TextStyle(
+              fontFamily: AppTheme.headerFont,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: rx.accent,
+            ),
+          ),
+        ),
+        OneUiCard(
+          radius: 26,
+          child: Column(
+            children: [
+              _MaintenanceInfoRow(
+                icon: Icons.dns_outlined,
+                iconColor: rx.accent,
+                title: 'Target host',
+                value: hostLabel,
+              ),
+              Divider(height: 1, indent: 56, endIndent: 18, color: rx.border),
+              _MaintenanceInfoRow(
+                icon: Icons.schedule_rounded,
+                iconColor: rx.textSecondary,
+                title: 'Last healthy response',
+                value: lastSeenLabel,
+              ),
+              Divider(height: 1, indent: 56, endIndent: 18, color: rx.border),
+              InkWell(
+                borderRadius: const BorderRadius.vertical(
+                  bottom: Radius.circular(26),
+                ),
+                onTap: onTogglePolling,
+                child: _MaintenanceInfoRow(
+                  icon: settings.statusPollSeconds > 0
+                      ? Icons.autorenew_rounded
+                      : Icons.pause_circle_outline_rounded,
+                  iconColor: settings.statusPollSeconds > 0
+                      ? rx.success
+                      : rx.textMuted,
+                  title: 'Auto-reconnect polling',
+                  value: pollLabel,
+                  trailingChevron: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 14),
+
+        // Clean technical detail card
+        OneUiCard(
+          radius: 22,
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.info_outline_rounded,
+                size: 17,
+                color: rx.textMuted,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  rawError,
+                  style: TextStyle(
+                    fontFamily: AppTheme.monoFont,
+                    fontSize: 11.5,
+                    height: 1.45,
+                    color: rx.textMuted,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MaintenanceInfoRow extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String value;
+  final bool trailingChevron;
+
+  const _MaintenanceInfoRow({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    required this.value,
+    this.trailingChevron = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+      child: Row(
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: iconColor.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, size: 18, color: iconColor),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+                color: rx.textSecondary,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: rx.textPrimary,
+              ),
+            ),
+          ),
+          if (trailingChevron) ...[
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right_rounded, size: 18, color: rx.textMuted),
+          ],
+        ],
+      ),
     );
   }
 }

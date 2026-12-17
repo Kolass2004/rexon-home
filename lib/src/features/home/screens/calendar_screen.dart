@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:flutter/physics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show DateFormat;
@@ -921,9 +922,42 @@ class _MonthSheetView extends StatefulWidget {
 
 class _MonthSheetViewState extends State<_MonthSheetView>
     with SingleTickerProviderStateMixin {
+  static const _sheetSpring = SpringDescription(
+    mass: 1.0,
+    stiffness: 340.0,
+    damping: 36.8,
+  );
+
   late final AnimationController _expandCtrl = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 280),
+    duration: const Duration(milliseconds: 260),
+  );
+  late final Animation<double> _dotFade = Tween<double>(
+    begin: 1.0,
+    end: 0.0,
+  ).animate(
+    CurvedAnimation(
+      parent: _expandCtrl,
+      curve: const Interval(0.0, 0.32, curve: Curves.easeOut),
+    ),
+  );
+  late final Animation<double> _chipsFade = Tween<double>(
+    begin: 0.0,
+    end: 1.0,
+  ).animate(
+    CurvedAnimation(
+      parent: _expandCtrl,
+      curve: const Interval(0.14, 0.78, curve: Curves.easeOut),
+    ),
+  );
+  late final Animation<double> _listFade = Tween<double>(
+    begin: 1.0,
+    end: 0.0,
+  ).animate(
+    CurvedAnimation(
+      parent: _expandCtrl,
+      curve: const Interval(0.0, 0.55, curve: Curves.easeOut),
+    ),
   );
 
   @override
@@ -935,13 +969,22 @@ class _MonthSheetViewState extends State<_MonthSheetView>
   bool _sameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
-  void _toggleExpanded() {
-    final target = _expandCtrl.value >= 0.5 ? 0.0 : 1.0;
-    _expandCtrl.animateTo(
-      target,
-      duration: const Duration(milliseconds: 280),
-      curve: Curves.easeOutCubic,
+  void _animateTo(double target, {double velocity = 0.0}) {
+    final sim = SpringSimulation(
+      _sheetSpring,
+      _expandCtrl.value,
+      target.clamp(0.0, 1.0),
+      velocity,
     );
+    _expandCtrl.animateWith(sim);
+  }
+
+  void _toggleExpanded() {
+    _animateTo(_expandCtrl.value >= 0.5 ? 0.0 : 1.0);
+  }
+
+  void _onVerticalDragStart(DragStartDetails _) {
+    _expandCtrl.stop();
   }
 
   void _onVerticalDragUpdate(DragUpdateDetails details, double dragRange) {
@@ -950,16 +993,13 @@ class _MonthSheetViewState extends State<_MonthSheetView>
         (_expandCtrl.value + delta / dragRange).clamp(0.0, 1.0);
   }
 
-  void _onVerticalDragEnd(DragEndDetails details) {
+  void _onVerticalDragEnd(DragEndDetails details, double dragRange) {
     final v = details.primaryVelocity ?? 0;
-    final target = v > 200
+    final normVel = (v / dragRange).clamp(-6.0, 6.0);
+    final target = v > 180
         ? 1.0
-        : (v < -200 ? 0.0 : (_expandCtrl.value >= 0.42 ? 1.0 : 0.0));
-    _expandCtrl.animateTo(
-      target,
-      duration: const Duration(milliseconds: 240),
-      curve: Curves.easeOutCubic,
-    );
+        : (v < -180 ? 0.0 : (_expandCtrl.value >= 0.42 ? 1.0 : 0.0));
+    _animateTo(target, velocity: normVel);
   }
 
   @override
@@ -1006,240 +1046,255 @@ class _MonthSheetViewState extends State<_MonthSheetView>
 
         final maxSlots =
             ((expandedCellHeight - 31.0) / 16.0).floor().clamp(1, 3);
+        final collapsedListTop =
+            8.0 + 18.0 + 8.0 + rowCount * (collapsedCellHeight + 4.0) + 22.0;
+
+        // Pre-build every week row once so 120Hz pull/spring never rebuilds
+        // cells, glyphs, or event chips during animation frames.
+        final prebuiltWeekRows = [
+          for (var r = 0; r < weeks.length; r++)
+            Row(
+              children: [
+                for (final cell in weeks[r])
+                  Expanded(
+                    child: _MonthDayCellContent(
+                      dayNumber: cell.day.day,
+                      inMonth: cell.inMonth,
+                      isToday: cell.isToday,
+                      isSelected: cell.isSelected,
+                      isWeekend: cell.isWeekend,
+                      events: cell.events,
+                      dotFade: _dotFade,
+                      chipsFade: _chipsFade,
+                      expandedHeight: expandedCellHeight,
+                      maxSlots: maxSlots,
+                      onTap: () {
+                        if (cell.isSelected && _expandCtrl.value > 0.5) {
+                          _animateTo(0.0);
+                        } else {
+                          widget.onSelectDate(cell.day);
+                        }
+                      },
+                    ),
+                  ),
+              ],
+            ),
+        ];
+
+        final prebuiltEventsList = RepaintBoundary(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              14,
+              16,
+              110 + MediaQuery.of(context).padding.bottom,
+            ),
+            children: [
+              if (cal.error != null) ...[
+                _ErrorBanner(message: cal.error!),
+                const SizedBox(height: 10),
+              ],
+              if (selectedEvents.isEmpty)
+                OneUiCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 18,
+                    vertical: 20,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.event_available_rounded,
+                        size: 20,
+                        color: rx.textMuted,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          'No events on ${DateFormat('EEE, MMM d').format(cal.monthSelectedDate)}',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: rx.textSecondary,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => openCreateEventInGoogleCalendar(
+                          cal.monthSelectedDate,
+                        ),
+                        child: const Text('Add'),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                for (var i = 0; i < selectedEvents.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 10),
+                  _OneUiFloatingEventCard(
+                    event: selectedEvents[i],
+                    now: widget.now,
+                  ),
+                ],
+            ],
+          ),
+        );
 
         return Stack(
           children: [
-            // Underlying Floating Event Cards layer (never re-layouts during sheet pull)
-            AnimatedBuilder(
-              animation: _expandCtrl,
-              builder: (context, child) {
-                final t = Curves.easeOutCubic.transform(_expandCtrl.value);
-                final listTop = 8 +
-                    18 + // weekday header
-                    8 +
-                    rowCount * (collapsedCellHeight + 4) +
-                    22;
-                final listOpacity = (1.0 - t * 1.8).clamp(0.0, 1.0);
-                return Positioned(
-                  top: listTop + t * 28,
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: IgnorePointer(
+            // Underlying Floating Event Cards layer (GPU translate + FadeTransition only)
+            Positioned(
+              top: collapsedListTop,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: AnimatedBuilder(
+                animation: _expandCtrl,
+                builder: (context, child) {
+                  final t = _expandCtrl.value;
+                  return IgnorePointer(
                     ignoring: t > 0.35,
-                    child: Opacity(
-                      opacity: listOpacity,
+                    child: Transform.translate(
+                      offset: Offset(0, 22.0 * t),
                       child: child,
                     ),
-                  ),
-                );
-              },
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  14,
-                  16,
-                  110 + MediaQuery.of(context).padding.bottom,
+                  );
+                },
+                child: FadeTransition(
+                  opacity: _listFade,
+                  child: prebuiltEventsList,
                 ),
-                children: [
-                  if (cal.error != null) ...[
-                    _ErrorBanner(message: cal.error!),
-                    const SizedBox(height: 10),
-                  ],
-                  if (selectedEvents.isEmpty)
-                    OneUiCard(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 20,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.event_available_rounded,
-                            size: 20,
-                            color: rx.textMuted,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              'No events on ${DateFormat('EEE, MMM d').format(cal.monthSelectedDate)}',
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                color: rx.textSecondary,
-                              ),
-                            ),
-                          ),
-                          TextButton(
-                            onPressed: () =>
-                                openCreateEventInGoogleCalendar(
-                                    cal.monthSelectedDate),
-                            child: const Text('Add'),
-                          ),
-                        ],
-                      ),
-                    )
-                  else
-                    for (var i = 0; i < selectedEvents.length; i++) ...[
-                      if (i > 0) const SizedBox(height: 10),
-                      _OneUiFloatingEventCard(
-                        event: selectedEvents[i],
-                        now: widget.now,
-                      ),
-                    ],
-                ],
               ),
             ),
 
             // Top Expanding One UI Month Sheet
             Align(
               alignment: Alignment.topCenter,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onHorizontalDragEnd: (details) {
-                  final v = details.primaryVelocity ?? 0;
-                  if (v > 250) widget.onStepMonth(-1);
-                  if (v < -250) widget.onStepMonth(1);
-                },
-                onVerticalDragUpdate: (details) =>
-                    _onVerticalDragUpdate(details, dragRange),
-                onVerticalDragEnd: _onVerticalDragEnd,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: rx.surface,
-                    borderRadius: const BorderRadius.vertical(
-                      bottom: Radius.circular(28),
-                    ),
-                    boxShadow: isDark
-                        ? null
-                        : [
-                            BoxShadow(
-                              color: rx.shadow,
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                  ),
-                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        children: const [
-                          'SUN',
-                          'MON',
-                          'TUE',
-                          'WED',
-                          'THU',
-                          'FRI',
-                          'SAT',
-                        ]
-                            .map(
-                              (d) => Expanded(
-                                child: Center(
-                                  child: Text(
-                                    d,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w600,
-                                      letterSpacing: 0.4,
-                                      color: rx.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            )
-                            .toList(),
+              child: RepaintBoundary(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragEnd: (details) {
+                    final v = details.primaryVelocity ?? 0;
+                    if (v > 250) widget.onStepMonth(-1);
+                    if (v < -250) widget.onStepMonth(1);
+                  },
+                  onVerticalDragStart: _onVerticalDragStart,
+                  onVerticalDragUpdate: (details) =>
+                      _onVerticalDragUpdate(details, dragRange),
+                  onVerticalDragEnd: (details) =>
+                      _onVerticalDragEnd(details, dragRange),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: rx.surface,
+                      borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(28),
                       ),
-                      const SizedBox(height: 8),
-                      AnimatedBuilder(
-                        animation: _expandCtrl,
-                        builder: (context, _) {
-                          final t =
-                              Curves.easeOutCubic.transform(_expandCtrl.value);
-                          final rowHeight = collapsedCellHeight +
-                              (expandedCellHeight - collapsedCellHeight) * t;
-                          final dotOpacity = (1.0 - t * 3.0).clamp(0.0, 1.0);
-                          final chipsOpacity =
-                              ((t - 0.12) / 0.88).clamp(0.0, 1.0);
-
-                          return Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (var r = 0; r < weeks.length; r++)
-                                Padding(
-                                  padding: EdgeInsets.only(
-                                    bottom: r == weeks.length - 1 ? 0 : 4,
-                                  ),
-                                  child: SizedBox(
-                                    height: rowHeight,
-                                    child: Row(
-                                      children: [
-                                        for (final cell in weeks[r])
-                                          Expanded(
-                                            child: _SmoothMonthDayCell(
-                                              dayNumber: cell.day.day,
-                                              inMonth: cell.inMonth,
-                                              isToday: cell.isToday,
-                                              isSelected: cell.isSelected,
-                                              isWeekend: cell.isWeekend,
-                                              events: cell.events,
-                                              t: t,
-                                              dotOpacity: dotOpacity,
-                                              chipsOpacity: chipsOpacity,
-                                              expandedHeight:
-                                                  expandedCellHeight,
-                                              maxSlots: maxSlots,
-                                              onTap: () {
-                                                if (cell.isSelected &&
-                                                    _expandCtrl.value > 0.5) {
-                                                  _expandCtrl.animateTo(
-                                                    0.0,
-                                                    duration: const Duration(
-                                                        milliseconds: 260),
-                                                    curve: Curves.easeOutCubic,
-                                                  );
-                                                } else {
-                                                  widget.onSelectDate(cell.day);
-                                                }
-                                              },
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
+                      boxShadow: isDark
+                          ? null
+                          : [
+                              BoxShadow(
+                                color: rx.shadow,
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
                             ],
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 6),
-                      AnimatedBuilder(
-                        animation: _expandCtrl,
-                        builder: (context, _) {
-                          final expanded = _expandCtrl.value > 0.5;
-                          return InkWell(
-                            borderRadius: BorderRadius.circular(999),
-                            onTap: _toggleExpanded,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
-                                vertical: 5,
-                              ),
-                              child: Container(
-                                width: 38,
-                                height: 4,
-                                decoration: BoxDecoration(
-                                  color: expanded
-                                      ? rx.accent.withValues(alpha: 0.55)
-                                      : rx.border,
-                                  borderRadius: BorderRadius.circular(999),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: const [
+                            'SUN',
+                            'MON',
+                            'TUE',
+                            'WED',
+                            'THU',
+                            'FRI',
+                            'SAT',
+                          ]
+                              .map(
+                                (d) => Expanded(
+                                  child: Center(
+                                    child: Text(
+                                      d,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: 0.4,
+                                        color: rx.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                        ),
+                        const SizedBox(height: 8),
+                        AnimatedBuilder(
+                          animation: _expandCtrl,
+                          builder: (context, _) {
+                            final rowHeight = collapsedCellHeight +
+                                (expandedCellHeight - collapsedCellHeight) *
+                                    _expandCtrl.value;
+
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (var r = 0; r < prebuiltWeekRows.length; r++)
+                                  Padding(
+                                    padding: EdgeInsets.only(
+                                      bottom:
+                                          r == prebuiltWeekRows.length - 1
+                                              ? 0
+                                              : 4,
+                                    ),
+                                    child: ClipRect(
+                                      child: SizedBox(
+                                        height: rowHeight,
+                                        child: OverflowBox(
+                                          alignment: Alignment.topCenter,
+                                          minHeight: expandedCellHeight,
+                                          maxHeight: expandedCellHeight,
+                                          child: SizedBox(
+                                            height: expandedCellHeight,
+                                            child: prebuiltWeekRows[r],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 6),
+                        AnimatedBuilder(
+                          animation: _expandCtrl,
+                          builder: (context, _) {
+                            final expanded = _expandCtrl.value > 0.5;
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: _toggleExpanded,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                  vertical: 5,
+                                ),
+                                child: Container(
+                                  width: 38,
+                                  height: 4,
+                                  decoration: BoxDecoration(
+                                    color: expanded
+                                        ? rx.accent.withValues(alpha: 0.55)
+                                        : rx.border,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
                                 ),
                               ),
-                            ),
-                          );
-                        },
-                      ),
-                    ],
+                            );
+                          },
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1251,30 +1306,28 @@ class _MonthSheetViewState extends State<_MonthSheetView>
   }
 }
 
-class _SmoothMonthDayCell extends StatelessWidget {
+class _MonthDayCellContent extends StatelessWidget {
   final int dayNumber;
   final bool inMonth;
   final bool isToday;
   final bool isSelected;
   final bool isWeekend;
   final List<CalendarEventItem> events;
-  final double t;
-  final double dotOpacity;
-  final double chipsOpacity;
+  final Animation<double> dotFade;
+  final Animation<double> chipsFade;
   final double expandedHeight;
   final int maxSlots;
   final VoidCallback onTap;
 
-  const _SmoothMonthDayCell({
+  const _MonthDayCellContent({
     required this.dayNumber,
     required this.inMonth,
     required this.isToday,
     required this.isSelected,
     required this.isWeekend,
     required this.events,
-    required this.t,
-    required this.dotOpacity,
-    required this.chipsOpacity,
+    required this.dotFade,
+    required this.chipsFade,
     required this.expandedHeight,
     required this.maxSlots,
     required this.onTap,
@@ -1299,166 +1352,135 @@ class _SmoothMonthDayCell extends StatelessWidget {
         ? math.max(1, maxSlots - 1)
         : math.min(maxSlots, events.length);
 
-    final badgeW = 40.0 - 14.0 * t;
-    final badgeH = 34.0 - 11.0 * t;
-    final badgeRadius = 11.0 - 4.0 * t;
-    final fontSize = 15.5 - 2.0 * t;
-
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 1.5),
-      child: ClipRect(
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: onTap,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                // Expanded cell outline
-                if (!isToday && isSelected && t > 0.35)
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: rx.accent.withValues(alpha: t * 0.9),
-                          width: 1.3,
-                        ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Unified date numeral badge (constant size -> zero font re-shaping)
+              Align(
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Container(
+                    width: 34,
+                    height: 26,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: isToday
+                          ? rx.accent
+                          : (isSelected ? rx.accentSoft : Colors.transparent),
+                      borderRadius: BorderRadius.circular(9),
+                      border: !isToday && isSelected
+                          ? Border.all(color: rx.accent, width: 1.3)
+                          : null,
+                    ),
+                    child: Text(
+                      '$dayNumber',
+                      style: TextStyle(
+                        fontFamily: AppTheme.headerFont,
+                        fontSize: 14,
+                        fontWeight: isToday || isSelected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: numColor,
+                        height: 1.0,
                       ),
                     ),
                   ),
+                ),
+              ),
 
-                // Date numeral badge (morphs cleanly from compact squircle to top header)
-                Align(
-                  alignment: Alignment.topCenter,
-                  child: Padding(
-                    padding: EdgeInsets.only(top: 3.0 * (1.0 - t) + 2.0),
-                    child: Container(
-                      width: badgeW,
-                      height: badgeH,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: isToday ? rx.accent : Colors.transparent,
-                        borderRadius: BorderRadius.circular(badgeRadius),
-                        border: !isToday && isSelected && t <= 0.35
-                            ? Border.all(
-                                color: rx.accent,
-                                width: 1.5,
-                              )
-                            : null,
-                      ),
-                      child: Text(
-                        '$dayNumber',
-                        style: TextStyle(
-                          fontFamily: AppTheme.headerFont,
-                          fontSize: fontSize,
-                          fontWeight: isToday || isSelected
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: numColor,
-                          height: 1.0,
+              // Compact dot indicator positioned inside the collapsed 46px row band
+              if (events.isNotEmpty)
+                Positioned(
+                  top: 34,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: FadeTransition(
+                      opacity: dotFade,
+                      child: Container(
+                        width: 4.5,
+                        height: 4.5,
+                        decoration: BoxDecoration(
+                          color: isToday
+                              ? rx.onAccent.withValues(alpha: 0.9)
+                              : (inMonth
+                                  ? rx.accent.withValues(alpha: 0.75)
+                                  : rx.textMuted.withValues(alpha: 0.25)),
+                          shape: BoxShape.circle,
                         ),
                       ),
                     ),
                   ),
                 ),
 
-                // Compact indicator dot (fades smoothly out when pulling down)
-                if (events.isNotEmpty && dotOpacity > 0.01)
-                  Positioned(
-                    bottom: 4,
-                    left: 0,
-                    right: 0,
-                    child: Center(
-                      child: Opacity(
-                        opacity: dotOpacity,
-                        child: Container(
-                          width: 4,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: isToday
-                                ? rx.onAccent.withValues(alpha: 0.85)
-                                : (inMonth
-                                    ? rx.textMuted.withValues(alpha: 0.65)
-                                    : rx.textMuted.withValues(alpha: 0.25)),
-                            shape: BoxShape.circle,
+              // Pre-built event chips revealed cleanly top-to-bottom via outer ClipRect
+              if (events.isNotEmpty)
+                Positioned(
+                  top: 32,
+                  left: 2,
+                  right: 2,
+                  bottom: 2,
+                  child: FadeTransition(
+                    opacity: chipsFade,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < visibleCount; i++)
+                          Container(
+                            width: double.infinity,
+                            height: 14,
+                            margin: const EdgeInsets.only(bottom: 2),
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            alignment: Alignment.centerLeft,
+                            decoration: BoxDecoration(
+                              color: eventAccentColor(context, events[i])
+                                  .withValues(alpha: inMonth ? 0.16 : 0.08),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              events[i].title,
+                              maxLines: 1,
+                              softWrap: false,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 8.5,
+                                fontWeight: FontWeight.w600,
+                                height: 1.0,
+                                color: inMonth
+                                    ? eventAccentColor(context, events[i])
+                                    : rx.textMuted,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                        if (showOverflowCount)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 2),
+                              child: Text(
+                                '+${events.length - visibleCount}',
+                                style: TextStyle(
+                                  fontSize: 8.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: rx.textMuted,
+                                  height: 1.0,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-
-                // Top-to-bottom clipped event chips (fixed inner height -> zero relayout)
-                if (events.isNotEmpty && chipsOpacity > 0.01)
-                  Positioned(
-                    top: 27,
-                    left: 2,
-                    right: 2,
-                    bottom: 2,
-                    child: ClipRect(
-                      child: OverflowBox(
-                        alignment: Alignment.topCenter,
-                        minHeight: 0,
-                        maxHeight: expandedHeight,
-                        child: Opacity(
-                          opacity: chipsOpacity,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (var i = 0; i < visibleCount; i++)
-                                Container(
-                                  width: double.infinity,
-                                  height: 14,
-                                  margin: const EdgeInsets.only(bottom: 2),
-                                  padding:
-                                      const EdgeInsets.symmetric(horizontal: 3),
-                                  alignment: Alignment.centerLeft,
-                                  decoration: BoxDecoration(
-                                    color: eventAccentColor(context, events[i])
-                                        .withValues(
-                                            alpha: inMonth ? 0.16 : 0.08),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(
-                                    events[i].title,
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 8.5,
-                                      fontWeight: FontWeight.w600,
-                                      height: 1.0,
-                                      color: inMonth
-                                          ? eventAccentColor(context, events[i])
-                                          : rx.textMuted,
-                                    ),
-                                  ),
-                                ),
-                              if (showOverflowCount)
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Padding(
-                                    padding: const EdgeInsets.only(left: 2),
-                                    child: Text(
-                                      '+${events.length - visibleCount}',
-                                      style: TextStyle(
-                                        fontSize: 8.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: rx.textMuted,
-                                        height: 1.0,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+                ),
+            ],
           ),
         ),
       ),

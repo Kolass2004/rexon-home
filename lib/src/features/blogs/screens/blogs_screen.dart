@@ -102,14 +102,6 @@ class _BlogsScreenState extends ConsumerState<BlogsScreen> {
                               mode: LaunchMode.externalApplication,
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          _HeaderCircleButton(
-                            icon: Icons.refresh_rounded,
-                            tooltip: 'Refresh feed',
-                            loading: blogs.isLoading && blogs.posts.isNotEmpty,
-                            onTap: () =>
-                                ref.read(blogsProvider.notifier).fetchBlogs(),
-                          ),
                         ],
                       ),
                       AnimatedSize(
@@ -321,14 +313,12 @@ class _HeaderCircleButton extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final bool active;
-  final bool loading;
   final VoidCallback onTap;
 
   const _HeaderCircleButton({
     required this.icon,
     required this.tooltip,
     this.active = false,
-    this.loading = false,
     required this.onTap,
   });
 
@@ -354,20 +344,11 @@ class _HeaderCircleButton extends StatelessWidget {
               ),
             ),
             alignment: Alignment.center,
-            child: loading
-                ? SizedBox(
-                    width: 17,
-                    height: 17,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: rx.accent,
-                    ),
-                  )
-                : Icon(
-                    icon,
-                    size: 19,
-                    color: active ? rx.accent : rx.textPrimary,
-                  ),
+            child: Icon(
+              icon,
+              size: 19,
+              color: active ? rx.accent : rx.textPrimary,
+            ),
           ),
         ),
       ),

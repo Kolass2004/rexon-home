@@ -174,3 +174,7 @@ final settingsProvider =
   return SettingsNotifier();
 });
 
+/// Set temporarily when opening the Setup Wizard manually from Settings so it
+/// does not immediately auto-bypass back to Home on Firestore check.
+final skipAutoOnboardingBypassProvider = StateProvider<bool>((ref) => false);
+

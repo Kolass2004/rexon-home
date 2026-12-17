@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:rexon_home/main.dart';
 import 'package:rexon_home/src/core/providers/settings_provider.dart';
 import 'package:rexon_home/src/core/services/firebase_sync_service.dart';
 import 'package:rexon_home/src/core/services/image_cache_service.dart';
@@ -659,9 +661,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         iconBg: const Color(0xFFEC4899),
                         title: 'Open Setup Wizard',
                         subtitle: 'Re-run initial Google, Cloud & SFTP onboarding',
-                        onTap: () => ref
-                            .read(settingsProvider.notifier)
-                            .setOnboardingCompleted(false),
+                        onTap: () async {
+                          ref
+                              .read(skipAutoOnboardingBypassProvider.notifier)
+                              .state = true;
+                          await ref
+                              .read(settingsProvider.notifier)
+                              .setOnboardingCompleted(false);
+                          rootNavigatorKey.currentState
+                              ?.popUntil((route) => route.isFirst);
+                        },
                       ),
                     ),
                   ]),
@@ -1212,9 +1221,11 @@ class _GoogleAccountSettingsPage extends ConsumerWidget {
                           child: OutlinedButton.icon(
                             onPressed: googleAuth.isBusy
                                 ? null
-                                : () => ref
-                                    .read(googleAuthProvider.notifier)
-                                    .signOut(),
+                                : () => _confirmSignOut(
+                                      context,
+                                      ref,
+                                      googleAuth,
+                                    ),
                             style: OutlinedButton.styleFrom(
                               foregroundColor: rx.danger,
                               side: BorderSide(
@@ -1282,6 +1293,48 @@ class _GoogleAccountSettingsPage extends ConsumerWidget {
         ],
       ),
     );
+  }
+
+  Future<void> _confirmSignOut(
+    BuildContext context,
+    WidgetRef ref,
+    GoogleAuthState googleAuth,
+  ) async {
+    final rx = context.rx;
+    final emailLabel = googleAuth.effectiveEmail.isNotEmpty
+        ? googleAuth.effectiveEmail
+        : 'your Google account';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sign out of Google?'),
+        content: Text(
+          'You will be signed out of $emailLabel and Rexon Cloud, and returned to the welcome screen. Your data stays backed up in Firestore.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: rx.danger),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Sign out'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    ref.read(skipAutoOnboardingBypassProvider.notifier).state = false;
+    rootNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+    await ref.read(settingsProvider.notifier).setOnboardingCompleted(false);
+    await Future.wait([
+      ref.read(cloudProvider.notifier).signOut(),
+      ref.read(googleAuthProvider.notifier).signOut(),
+    ]);
   }
 }
 

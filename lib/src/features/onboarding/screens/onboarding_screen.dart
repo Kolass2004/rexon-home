@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/providers/settings_provider.dart';
+import 'package:rexon_home/src/core/services/firebase_sync_service.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/features/cloud/providers/cloud_provider.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
@@ -21,8 +25,9 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   late final PageController _pageCtrl;
   int _pageIndex = 0;
+  bool _checkingFirestore = false;
 
-  // Step 2: R2 Cloud
+  // Step 2: Rexon Cloud R2 (optional)
   late final TextEditingController _cloudUrlCtrl;
   late final TextEditingController _apiKeyCtrl;
   bool _obscureApiKey = true;
@@ -30,7 +35,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   String? _cloudError;
   bool _cloudVerified = false;
 
-  // Step 3: SFTP Login
+  // Step 3: SFTP Server (optional)
   final _hostCtrl = TextEditingController();
   final _portCtrl = TextEditingController(text: '22');
   final _userCtrl = TextEditingController(text: 'root');
@@ -40,8 +45,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   bool _connectingSftp = false;
   String? _sftpError;
   bool _sftpConnected = false;
-
-  bool _notificationsGranted = false;
 
   @override
   void initState() {
@@ -59,15 +62,15 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     );
     _cloudVerified = cloud.isAuthenticated;
 
-    _prefillSavedSftp();
-    _checkNotificationStatus();
-  }
-
-  Future<void> _checkNotificationStatus() async {
-    final status = await BackgroundSyncService.getStatus();
-    if (mounted) {
-      setState(() => _notificationsGranted = status.hasPermission);
-    }
+    unawaited(_prefillSavedSftp());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final auth = ref.read(googleAuthProvider);
+      final skipBypass = ref.read(skipAutoOnboardingBypassProvider);
+      if (auth.isSignedIn && !skipBypass) {
+        unawaited(_handleSignedInAccount(advanceIfEmpty: false));
+      }
+    });
   }
 
   Future<void> _prefillSavedSftp() async {
@@ -101,16 +104,55 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 
   void _goToPage(int index) {
+    final target = index.clamp(0, 2);
+    if (target > 0 && !ref.read(googleAuthProvider).isSignedIn) {
+      return;
+    }
     _pageCtrl.animateToPage(
-      index.clamp(0, 2),
-      duration: const Duration(milliseconds: 380),
+      target,
+      duration: const Duration(milliseconds: 360),
       curve: Curves.easeOutCubic,
     );
   }
 
   Future<void> _finishOnboarding() async {
+    if (!ref.read(googleAuthProvider).isSignedIn) return;
+    ref.read(skipAutoOnboardingBypassProvider.notifier).state = false;
     await BackgroundSyncService.requestNotificationPermission();
     await ref.read(settingsProvider.notifier).setOnboardingCompleted(true);
+  }
+
+  Future<void> _signInWithGoogle() async {
+    await ref.read(googleAuthProvider.notifier).signIn();
+    if (!mounted) return;
+    if (ref.read(googleAuthProvider).isSignedIn) {
+      await _handleSignedInAccount(advanceIfEmpty: true);
+    }
+  }
+
+  Future<void> _handleSignedInAccount({required bool advanceIfEmpty}) async {
+    if (!mounted) return;
+    setState(() => _checkingFirestore = true);
+    final hasExisting = await FirebaseSyncService.hasExistingUserData();
+    if (!mounted) return;
+
+    if (hasExisting) {
+      unawaited(CredentialStorage.syncWithFirebase());
+      await _finishOnboarding();
+      return;
+    }
+
+    setState(() => _checkingFirestore = false);
+    if (advanceIfEmpty && _pageIndex == 0) {
+      _goToPage(1);
+    }
+  }
+
+  Future<void> _switchAccount() async {
+    await Future.wait([
+      ref.read(cloudProvider.notifier).signOut(),
+      ref.read(googleAuthProvider.notifier).signOut(),
+    ]);
   }
 
   Future<void> _connectCloud() async {
@@ -127,29 +169,26 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     });
 
     try {
+      final normalized = url.isEmpty ? 'https://cloud.rexonspace.in' : url;
       await ref.read(settingsProvider.notifier).updateUrls(
             statusBaseUrl: ref.read(settingsProvider).statusBaseUrl,
-            cloudBaseUrl: url.isEmpty ? 'https://cloud.rexonspace.in' : url,
+            cloudBaseUrl: normalized,
           );
-      ref.read(cloudProvider.notifier).setBaseUrl(
-            url.isEmpty ? 'https://cloud.rexonspace.in' : url,
-          );
+      ref.read(cloudProvider.notifier).setBaseUrl(normalized);
       await ref.read(cloudProvider.notifier).signInWithApiKey(key);
-      if (mounted) {
-        setState(() {
-          _verifyingCloud = false;
-          _cloudVerified = true;
-          _cloudError = null;
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _verifyingCloud = false;
+        _cloudVerified = true;
+        _cloudError = null;
+      });
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _verifyingCloud = false;
-          _cloudVerified = false;
-          _cloudError = e.toString();
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _verifyingCloud = false;
+        _cloudVerified = false;
+        _cloudError = e.toString();
+      });
     }
   }
 
@@ -203,527 +242,554 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     }
   }
 
-  Widget _buildAnimatedSlide({
-    required int index,
-    required Widget child,
-  }) {
-    return AnimatedBuilder(
-      animation: _pageCtrl,
-      builder: (context, inner) {
-        double offset = 0.0;
-        if (_pageCtrl.hasClients && _pageCtrl.position.haveDimensions) {
-          final current = _pageCtrl.page ?? _pageIndex.toDouble();
-          offset = index - current;
-        } else {
-          offset = (index - _pageIndex).toDouble();
-        }
-        final clamped = offset.clamp(-1.0, 1.0);
-        final opacity = (1.0 - clamped.abs() * 0.6).clamp(0.25, 1.0);
-        final shiftX = clamped * 36.0;
-
-        return Opacity(
-          opacity: opacity,
-          child: Transform.translate(
-            offset: Offset(shiftX, 0),
-            child: inner,
-          ),
-        );
-      },
-      child: child,
-    );
+  String _warmWelcomeLabel() {
+    final h = DateTime.now().hour;
+    if (h < 5) return 'Quiet night';
+    if (h < 12) return 'Good morning';
+    if (h < 17) return 'Good afternoon';
+    if (h < 22) return 'Good evening';
+    return 'Good night';
   }
 
   @override
   Widget build(BuildContext context) {
     final googleAuth = ref.watch(googleAuthProvider);
     final cloudState = ref.watch(cloudProvider);
-    final settings = ref.watch(settingsProvider);
     final rx = context.rx;
     final isDark = context.isDark;
+    final canLeaveStep1 = googleAuth.isSignedIn && !_checkingFirestore;
+
+    // One UI 9 soft ambient multi-stop gradient palette
+    final topGrad = isDark
+        ? switch (_pageIndex) {
+            0 => const Color(0xFF0E1B3A),
+            1 => const Color(0xFF0F223D),
+            _ => const Color(0xFF141834),
+          }
+        : switch (_pageIndex) {
+            0 => const Color(0xFFE7EEFF),
+            1 => const Color(0xFFE6F4FF),
+            _ => const Color(0xFFEEEAFF),
+          };
+    final midGrad = isDark
+        ? const Color(0xFF0A0F1E)
+        : switch (_pageIndex) {
+            0 => const Color(0xFFF3EEFF),
+            1 => const Color(0xFFF0F6FF),
+            _ => const Color(0xFFF5F3FF),
+          };
+    final bottomGrad = rx.bg;
 
     return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Clean One UI top header with expandable pill indicators
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
-              child: Row(
-                children: [
-                  Row(
+      body: Stack(
+        children: [
+          // Soft One UI ambient gradient canvas
+          Positioned.fill(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 520),
+              curve: Curves.easeOutCubic,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [topGrad, midGrad, bottomGrad],
+                  stops: const [0.0, 0.42, 0.92],
+                ),
+              ),
+            ),
+          ),
+
+          // Subtle One UI luminous aura orb in upper viewing zone
+          Positioned(
+            top: -90,
+            right: -60,
+            child: IgnorePointer(
+              child: Container(
+                width: 280,
+                height: 280,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      rx.accent.withValues(alpha: isDark ? 0.22 : 0.16),
+                      rx.accent.withValues(alpha: 0.0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          SafeArea(
+            child: Column(
+              children: [
+                // Top One UI indicator & theme bar
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 12, 14, 4),
+                  child: Row(
                     children: [
-                      for (var i = 0; i < 3; i++)
-                        GestureDetector(
-                          onTap: () => _goToPage(i),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 240),
-                            curve: Curves.easeOutCubic,
-                            margin: const EdgeInsets.only(right: 6),
-                            height: 6,
-                            width: i == _pageIndex ? 26 : 8,
-                            decoration: BoxDecoration(
-                              color: i == _pageIndex
-                                  ? rx.accent
-                                  : i < _pageIndex
-                                      ? rx.accent.withValues(alpha: 0.45)
-                                      : rx.border,
-                              borderRadius: BorderRadius.circular(999),
+                      Row(
+                        children: [
+                          for (var i = 0; i < 3; i++)
+                            GestureDetector(
+                              onTap: () => _goToPage(i),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 240),
+                                curve: Curves.easeOutCubic,
+                                margin: const EdgeInsets.only(right: 6),
+                                height: 6,
+                                width: i == _pageIndex ? 24 : 7,
+                                decoration: BoxDecoration(
+                                  color: i == _pageIndex
+                                      ? rx.accent
+                                      : i < _pageIndex
+                                          ? rx.accent.withValues(alpha: 0.42)
+                                          : rx.textMuted.withValues(alpha: 0.28),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const Spacer(),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: rx.surface.withValues(alpha: isDark ? 0.55 : 0.72),
+                          shape: BoxShape.circle,
+                        ),
+                        child: IconButton(
+                          tooltip: isDark ? 'Light mode' : 'Dark mode',
+                          onPressed: () => ref
+                              .read(settingsProvider.notifier)
+                              .setThemeMode(
+                                  isDark ? ThemeMode.light : ThemeMode.dark),
+                          icon: Icon(
+                            isDark
+                                ? Icons.light_mode_rounded
+                                : Icons.dark_mode_rounded,
+                            size: 19,
+                            color: rx.textSecondary,
+                          ),
+                        ),
+                      ),
+                      if (canLeaveStep1 && _pageIndex > 0) ...[
+                        const SizedBox(width: 4),
+                        TextButton(
+                          onPressed: _finishOnboarding,
+                          child: const Text('Skip'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+
+                // Swipe pages (locked on Step 1 until signed in)
+                Expanded(
+                  child: PageView(
+                    controller: _pageCtrl,
+                    physics: canLeaveStep1
+                        ? const PageScrollPhysics()
+                        : const NeverScrollableScrollPhysics(),
+                    onPageChanged: (idx) => setState(() => _pageIndex = idx),
+                    children: [
+                      _buildGoogleStep(googleAuth),
+                      _buildCloudStep(cloudState),
+                      _buildSftpStep(),
+                    ],
+                  ),
+                ),
+
+                // Bottom One UI thumb-friendly action bar for steps 2 & 3
+                if (canLeaveStep1 && _pageIndex > 0)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(22, 8, 22, 22),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () => _goToPage(_pageIndex - 1),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 54),
+                              backgroundColor:
+                                  rx.surface.withValues(alpha: isDark ? 0.5 : 0.7),
+                              shape: const StadiumBorder(),
+                            ),
+                            child: const Text('Back'),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          flex: 2,
+                          child: ElevatedButton(
+                            onPressed: () {
+                              if (_pageIndex < 2) {
+                                _goToPage(_pageIndex + 1);
+                              } else {
+                                unawaited(_finishOnboarding());
+                              }
+                            },
+                            style: ElevatedButton.styleFrom(
+                              minimumSize: const Size(0, 54),
+                              shape: const StadiumBorder(),
+                            ),
+                            child: Text(
+                              _pageIndex < 2 ? 'Continue' : 'Get started',
+                              style: const TextStyle(fontSize: 15.5),
                             ),
                           ),
                         ),
-                    ],
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: isDark ? 'Light mode' : 'Dark mode',
-                    onPressed: () => ref
-                        .read(settingsProvider.notifier)
-                        .setThemeMode(isDark ? ThemeMode.light : ThemeMode.dark),
-                    icon: Icon(
-                      isDark
-                          ? Icons.light_mode_outlined
-                          : Icons.dark_mode_outlined,
-                      size: 20,
-                      color: rx.textSecondary,
+                      ],
                     ),
                   ),
-                  TextButton(
-                    onPressed: _finishOnboarding,
-                    child: const Text('Skip'),
-                  ),
-                ],
-              ),
+              ],
             ),
-
-            // Smooth slide pages
-            Expanded(
-              child: PageView(
-                controller: _pageCtrl,
-                onPageChanged: (idx) => setState(() => _pageIndex = idx),
-                children: [
-                  _buildAnimatedSlide(
-                    index: 0,
-                    child: _buildGoogleStep(googleAuth, settings),
-                  ),
-                  _buildAnimatedSlide(
-                    index: 1,
-                    child: _buildCloudStep(cloudState),
-                  ),
-                  _buildAnimatedSlide(
-                    index: 2,
-                    child: _buildSftpStep(),
-                  ),
-                ],
-              ),
-            ),
-
-            // Bottom floating One UI navigation controls
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-              child: Row(
-                children: [
-                  if (_pageIndex > 0) ...[
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: () => _goToPage(_pageIndex - 1),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 52),
-                        ),
-                        child: const Text('Back'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                  ],
-                  Expanded(
-                    flex: 2,
-                    child: ElevatedButton(
-                      onPressed: () {
-                        if (_pageIndex < 2) {
-                          _goToPage(_pageIndex + 1);
-                        } else {
-                          _finishOnboarding();
-                        }
-                      },
-                      style: ElevatedButton.styleFrom(
-                        minimumSize: const Size(0, 52),
-                      ),
-                      child: Text(
-                        _pageIndex < 2 ? 'Continue' : 'Get started',
-                        style: const TextStyle(fontSize: 15),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget _buildGoogleStep(GoogleAuthState auth, AppSettings settings) {
+  Widget _buildGoogleStep(GoogleAuthState auth) {
     final rx = context.rx;
-    final connected = auth.isSignedIn && auth.hasScopes;
+    final isDark = context.isDark;
+    final busy = auth.isBusy || _checkingFirestore;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-      children: [
-        _OnboardingHero(
-          customIcon: Image.asset(
-            'assets/images/nature.png',
-            width: 40,
-            height: 40,
-            color: rx.accent,
-            filterQuality: FilterQuality.medium,
-          ),
-          title: 'Welcome to Rexon Home',
-          subtitle:
-              'Your personal daily brief, live server monitor, cloud storage, and SFTP hub.',
-          statusLabel: connected
-              ? 'Google synced'
-              : auth.isSignedIn
-                  ? 'Permissions needed'
-                  : null,
-          statusColor: connected ? rx.success : rx.warning,
-        ),
-
-        const SizedBox(height: 18),
-
-        // Quick Theme Selection Strip
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: rx.surface,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: rx.border),
-          ),
-          child: Row(
-            children: [
-              for (final opt in const [
-                (
-                  label: 'System',
-                  mode: ThemeMode.system,
-                  icon: Icons.brightness_auto_rounded
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 16, 22, 24),
+      child: Column(
+        children: [
+          // ── Upper One UI Viewing Area ────────────────────────────────────
+          const Spacer(flex: 2),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 6),
+            decoration: BoxDecoration(
+              color: rx.surface.withValues(alpha: isDark ? 0.55 : 0.78),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: isDark ? 0.10 : 0.65),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.wb_twilight_rounded,
+                  size: 14,
+                  color: rx.accent,
                 ),
-                (
-                  label: 'Light',
-                  mode: ThemeMode.light,
-                  icon: Icons.light_mode_rounded
-                ),
-                (
-                  label: 'Dark',
-                  mode: ThemeMode.dark,
-                  icon: Icons.dark_mode_rounded
-                ),
-              ])
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => ref
-                        .read(settingsProvider.notifier)
-                        .setThemeMode(opt.mode),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 180),
-                      padding: const EdgeInsets.symmetric(vertical: 9),
-                      decoration: BoxDecoration(
-                        color: settings.themeMode == opt.mode
-                            ? rx.accent
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            opt.icon,
-                            size: 15,
-                            color: settings.themeMode == opt.mode
-                                ? rx.onAccent
-                                : rx.textSecondary,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            opt.label,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: settings.themeMode == opt.mode
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: settings.themeMode == opt.mode
-                                  ? rx.onAccent
-                                  : rx.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                const SizedBox(width: 6),
+                Text(
+                  '${_warmWelcomeLabel()} • Welcome',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: rx.textSecondary,
                   ),
                 ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          Container(
+            width: 82,
+            height: 82,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  rx.surface.withValues(alpha: isDark ? 0.92 : 0.98),
+                  rx.accentSoft.withValues(alpha: isDark ? 0.45 : 0.75),
+                ],
+              ),
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: isDark ? 0.14 : 0.85),
+                width: 1.2,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: rx.accent.withValues(alpha: isDark ? 0.24 : 0.16),
+                  blurRadius: 28,
+                  offset: const Offset(0, 10),
+                ),
+              ],
+            ),
+            padding: const EdgeInsets.all(18),
+            child: Image.asset(
+              'assets/images/nature.png',
+              color: rx.accent,
+              filterQuality: FilterQuality.medium,
+            ),
+          ),
+          const SizedBox(height: 26),
+          Text(
+            'Welcome to\nRexon Home',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: AppTheme.headerFont,
+              fontSize: 32,
+              height: 1.15,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.9,
+              color: rx.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Text(
+              'Your personal daily brief, Drive & Cloud files, and servers — calmly unified.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 14.5,
+                height: 1.45,
+                color: rx.textSecondary,
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: const [
+              _WarmFeatureChip(icon: Icons.auto_awesome_rounded, label: 'Now Brief'),
+              _WarmFeatureChip(icon: Icons.cloud_queue_rounded, label: 'Drive & R2'),
+              _WarmFeatureChip(icon: Icons.shield_outlined, label: '2FA Vault'),
             ],
           ),
-        ),
 
-        const SizedBox(height: 16),
+          const Spacer(flex: 3),
 
-        // Grouped Google + Alerts One UI Card
-        OneUiCard(
-          radius: 26,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (auth.isSignedIn) ...[
-                      Row(
-                        children: [
-                          Container(
-                            width: 44,
-                            height: 44,
-                            decoration: BoxDecoration(
-                              color: rx.accentSoft,
-                              shape: BoxShape.circle,
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              (auth.effectiveDisplayName?.isNotEmpty == true
-                                      ? auth.effectiveDisplayName![0]
-                                      : (auth.effectiveEmail.isNotEmpty
-                                          ? auth.effectiveEmail[0]
-                                          : 'G'))
-                                  .toUpperCase(),
-                              style: AppTheme.headerStyle(
-                                fontSize: 17,
-                                color: rx.accent,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  auth.effectiveDisplayName ?? 'Google Account',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 15,
-                                    color: rx.textPrimary,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                Text(
-                                  auth.effectiveEmail,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: rx.textSecondary,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      if (!auth.hasScopes)
-                        ElevatedButton(
-                          onPressed: auth.isBusy
-                              ? null
-                              : () => ref
-                                  .read(googleAuthProvider.notifier)
-                                  .authorizeCalendarAndMail(),
-                          child: const Text('Grant Calendar & Mail access'),
-                        )
-                      else
-                        OutlinedButton.icon(
-                          onPressed: auth.isBusy
-                              ? null
-                              : () => ref
-                                  .read(googleAuthProvider.notifier)
-                                  .signOut(),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: rx.danger,
-                            side: BorderSide(
-                                color: rx.danger.withValues(alpha: 0.35)),
-                          ),
-                          icon: const Icon(Icons.logout_rounded, size: 17),
-                          label: const Text('Switch Google account'),
-                        ),
-                    ] else ...[
-                      Row(
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: rx.accentSoft,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Icon(Icons.account_circle_outlined,
-                                size: 22, color: rx.accent),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Google Workspace',
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700,
-                                    color: rx.textPrimary,
-                                  ),
-                                ),
-                                Text(
-                                  'Calendar events, Gmail previews & Firebase sync',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: rx.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      ElevatedButton.icon(
-                        onPressed: auth.isBusy
-                            ? null
-                            : () async {
-                                await ref
-                                    .read(googleAuthProvider.notifier)
-                                    .signIn();
-                                await _checkNotificationStatus();
-                              },
-                        icon: auth.isBusy
-                            ? SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: rx.onAccent),
-                              )
-                            : const Icon(Icons.login_rounded, size: 18),
-                        label: Text(auth.isBusy
-                            ? 'Connecting...'
-                            : 'Sign in with Google'),
-                      ),
-                    ],
-                    if (auth.error != null) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        auth.error!,
-                        style: TextStyle(fontSize: 12, color: rx.danger),
-                      ),
-                    ],
-                  ],
-                ),
+          // ── Lower One UI Interaction Area ────────────────────────────────
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+            decoration: BoxDecoration(
+              color: rx.surface.withValues(alpha: isDark ? 0.78 : 0.90),
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: isDark ? 0.08 : 0.8),
               ),
-              Divider(height: 1, indent: 18, endIndent: 18, color: rx.border),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 14, 16, 14),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: (_notificationsGranted ? rx.success : rx.warning)
-                            .withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(12),
+              boxShadow: isDark
+                  ? null
+                  : [
+                      BoxShadow(
+                        color: rx.shadow,
+                        blurRadius: 24,
+                        offset: const Offset(0, 8),
                       ),
-                      child: Icon(
-                        Icons.notifications_active_outlined,
-                        size: 19,
-                        color: _notificationsGranted ? rx.success : rx.warning,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Notifications',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              color: rx.textPrimary,
-                            ),
-                          ),
-                          Text(
-                            'Event reminders, emails & uploads',
-                            style: TextStyle(
-                                fontSize: 12, color: rx.textSecondary),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (_notificationsGranted)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: rx.success.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
+                    ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (auth.isSignedIn && !_checkingFirestore) ...[
+                  Row(
+                    children: [
+                      CircleAvatar(
+                        radius: 21,
+                        backgroundColor: rx.accentSoft,
                         child: Text(
-                          'Active',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: rx.success,
+                          (auth.effectiveDisplayName?.isNotEmpty == true
+                                  ? auth.effectiveDisplayName![0]
+                                  : (auth.effectiveEmail.isNotEmpty
+                                      ? auth.effectiveEmail[0]
+                                      : 'G'))
+                              .toUpperCase(),
+                          style: AppTheme.headerStyle(
+                            fontSize: 16,
+                            color: rx.accent,
                           ),
                         ),
-                      )
-                    else
-                      OutlinedButton(
-                        onPressed: () async {
-                          await BackgroundSyncService
-                              .requestNotificationPermission();
-                          await _checkNotificationStatus();
-                        },
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 34),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 6),
-                        ),
-                        child: const Text('Allow',
-                            style: TextStyle(fontSize: 12)),
                       ),
-                  ],
-                ),
-              ),
-            ],
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              auth.effectiveDisplayName ?? 'Google Account',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: rx.textPrimary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            Text(
+                              auth.effectiveEmail,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: rx.textSecondary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.check_circle_rounded,
+                          color: rx.success, size: 20),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton(
+                    onPressed: () => _goToPage(1),
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(0, 54),
+                      shape: const StadiumBorder(),
+                    ),
+                    child:
+                        const Text('Continue', style: TextStyle(fontSize: 15.5)),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: busy ? null : _switchAccount,
+                    child: Text(
+                      'Switch Google account',
+                      style: TextStyle(fontSize: 13, color: rx.textMuted),
+                    ),
+                  ),
+                ] else ...[
+                  ElevatedButton(
+                    onPressed: busy ? null : _signInWithGoogle,
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(0, 54),
+                      backgroundColor: rx.accent,
+                      foregroundColor: rx.onAccent,
+                      elevation: 0,
+                      shape: const StadiumBorder(),
+                    ),
+                    child: busy
+                        ? Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: rx.onAccent,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Text(
+                                _checkingFirestore
+                                    ? 'Restoring from Firestore...'
+                                    : 'Signing in...',
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          )
+                        : Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 26,
+                                height: 26,
+                                decoration: const BoxDecoration(
+                                  color: Colors.white,
+                                  shape: BoxShape.circle,
+                                ),
+                                padding: const EdgeInsets.all(4.5),
+                                child: SvgPicture.asset(
+                                  'assets/logos/google.svg',
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              const Text(
+                                'Continue with Google',
+                                style: TextStyle(
+                                  fontSize: 15.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Sign in to continue. Saved Firestore data restores automatically.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: rx.textMuted),
+                  ),
+                ],
+                if (auth.error != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    auth.error!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12.5, color: rx.danger),
+                  ),
+                ],
+              ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
   Widget _buildCloudStep(CloudState cloud) {
     final rx = context.rx;
+    final isDark = context.isDark;
     final isReady = _cloudVerified || cloud.isAuthenticated;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+      padding: const EdgeInsets.fromLTRB(22, 22, 22, 24),
       children: [
-        _OnboardingHero(
-          icon: Icons.cloud_done_outlined,
-          title: 'Rexon Cloud R2',
-          subtitle:
-              'Host files directly on Cloudflare R2 and create short shareable links.',
-          statusLabel: isReady ? 'Connected' : 'Optional',
-          statusColor: isReady ? rx.success : rx.textSecondary,
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Container(
+            width: 58,
+            height: 58,
+            decoration: BoxDecoration(
+              color: rx.accentSoft,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Icon(Icons.cloud_done_rounded, size: 28, color: rx.accent),
+          ),
         ),
         const SizedBox(height: 18),
-        OneUiCard(
-          radius: 26,
-          padding: const EdgeInsets.all(18),
+        Text(
+          'Rexon Cloud',
+          style: AppTheme.headerStyle(fontSize: 28, color: rx.textPrimary),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Connect your Cloudflare R2 storage for instant short links, or skip for later.',
+          style: TextStyle(
+            fontSize: 14,
+            height: 1.4,
+            color: rx.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 24),
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: rx.surface.withValues(alpha: isDark ? 0.82 : 0.94),
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: isDark ? 0.08 : 0.75),
+            ),
+            boxShadow: isDark
+                ? null
+                : [
+                    BoxShadow(
+                      color: rx.shadow,
+                      blurRadius: 20,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -732,7 +798,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 enabled: !_verifyingCloud,
                 style: const TextStyle(fontSize: 13.5),
                 decoration: const InputDecoration(
-                  labelText: 'Cloud endpoint URL',
+                  labelText: 'Endpoint URL',
                   hintText: 'https://cloud.rexonspace.in',
                   prefixIcon: Icon(Icons.link_rounded, size: 18),
                 ),
@@ -768,44 +834,37 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
               ],
               if (isReady && _cloudError == null) ...[
                 const SizedBox(height: 12),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: rx.success.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.check_circle_rounded,
-                          size: 16, color: rx.success),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Verified • ${cloud.totalCount} file(s) ready',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: rx.success,
-                          fontWeight: FontWeight.w700,
-                        ),
+                Row(
+                  children: [
+                    Icon(Icons.check_circle_rounded,
+                        size: 16, color: rx.success),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Verified • ${cloud.totalCount} file(s) ready',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: rx.success,
+                        fontWeight: FontWeight.w700,
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ],
               const SizedBox(height: 16),
-              ElevatedButton.icon(
+              FilledButton.tonalIcon(
                 onPressed: _verifyingCloud ? null : _connectCloud,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  shape: const StadiumBorder(),
+                ),
                 icon: _verifyingCloud
-                    ? SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: rx.onAccent),
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.verified_outlined, size: 18),
-                label: Text(_verifyingCloud
-                    ? 'Verifying key...'
-                    : 'Verify & connect'),
+                label: Text(_verifyingCloud ? 'Verifying...' : 'Verify key'),
               ),
             ],
           ),
@@ -816,21 +875,43 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
 
   Widget _buildSftpStep() {
     final rx = context.rx;
+    final isDark = context.isDark;
+
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+      padding: const EdgeInsets.fromLTRB(22, 22, 22, 24),
       children: [
-        _OnboardingHero(
-          icon: Icons.terminal_rounded,
-          title: 'SFTP File Servers',
-          subtitle:
-              'Save your home server credentials for remote browsing and background transfers.',
-          statusLabel: _sftpConnected ? 'Connected' : 'Optional',
-          statusColor: _sftpConnected ? rx.success : rx.textSecondary,
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Container(
+            width: 58,
+            height: 58,
+            decoration: BoxDecoration(
+              color: rx.accentSoft,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Icon(Icons.dns_rounded, size: 28, color: rx.accent),
+          ),
         ),
-        const SizedBox(height: 12),
-        Center(
+        const SizedBox(height: 18),
+        Text(
+          'Home Server',
+          style: AppTheme.headerStyle(fontSize: 28, color: rx.textPrimary),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Save an SFTP server to browse files and run background uploads (optional).',
+          style: TextStyle(
+            fontSize: 14,
+            height: 1.4,
+            color: rx.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 14),
+        Align(
+          alignment: Alignment.centerLeft,
           child: ActionChip(
-            avatar: Icon(Icons.dns_outlined, size: 15, color: rx.accent),
+            avatar: Icon(Icons.bolt_rounded, size: 16, color: rx.accent),
             label: const Text('Use homeserver.rexonspace.in'),
             onPressed: () => setState(() {
               _hostCtrl.text = 'homeserver.rexonspace.in';
@@ -839,23 +920,27 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        OneUiCard(
-          radius: 26,
-          padding: const EdgeInsets.all(18),
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: rx.surface.withValues(alpha: isDark ? 0.82 : 0.94),
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(
+              color: Colors.white.withValues(alpha: isDark ? 0.08 : 0.75),
+            ),
+            boxShadow: isDark
+                ? null
+                : [
+                    BoxShadow(
+                      color: rx.shadow,
+                      blurRadius: 20,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              TextField(
-                controller: _labelCtrl,
-                enabled: !_connectingSftp,
-                style: const TextStyle(fontSize: 13.5),
-                decoration: const InputDecoration(
-                  labelText: 'Server label (optional)',
-                  hintText: 'e.g. Home Server',
-                  prefixIcon: Icon(Icons.bookmark_outline_rounded, size: 18),
-                ),
-              ),
-              const SizedBox(height: 10),
               Row(
                 children: [
                   Expanded(
@@ -865,14 +950,14 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                       enabled: !_connectingSftp,
                       style: const TextStyle(fontSize: 13.5),
                       decoration: const InputDecoration(
-                        labelText: 'Host / IP',
-                        hintText: '192.168.1.x',
-                        prefixIcon: Icon(Icons.computer_rounded, size: 18),
+                        labelText: 'Host',
+                        hintText: 'homeserver.rexonspace.in',
                       ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
+                    flex: 1,
                     child: TextField(
                       controller: _portCtrl,
                       enabled: !_connectingSftp,
@@ -922,45 +1007,38 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 ),
               ],
               if (_sftpConnected && _sftpError == null) ...[
-                const SizedBox(height: 12),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: rx.success.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.check_circle_rounded,
-                          size: 16, color: rx.success),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Connected & profile saved',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: rx.success,
-                          fontWeight: FontWeight.w700,
-                        ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Icon(Icons.check_circle_rounded,
+                        size: 16, color: rx.success),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Connected & saved',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: rx.success,
+                        fontWeight: FontWeight.w700,
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ],
               const SizedBox(height: 16),
-              ElevatedButton.icon(
+              FilledButton.tonalIcon(
                 onPressed: _connectingSftp ? null : _connectSftp,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  shape: const StadiumBorder(),
+                ),
                 icon: _connectingSftp
-                    ? SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: rx.onAccent),
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.login_rounded, size: 18),
-                label: Text(_connectingSftp
-                    ? 'Connecting...'
-                    : 'Connect & save profile'),
+                    : const Icon(Icons.terminal_rounded, size: 18),
+                label: Text(_connectingSftp ? 'Connecting...' : 'Test & save'),
               ),
             ],
           ),
@@ -970,92 +1048,43 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   }
 }
 
-class _OnboardingHero extends StatelessWidget {
-  final IconData? icon;
-  final Widget? customIcon;
-  final String title;
-  final String subtitle;
-  final String? statusLabel;
-  final Color statusColor;
+class _WarmFeatureChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
 
-  const _OnboardingHero({
-    this.icon,
-    this.customIcon,
-    required this.title,
-    required this.subtitle,
-    this.statusLabel,
-    required this.statusColor,
+  const _WarmFeatureChip({
+    required this.icon,
+    required this.label,
   });
 
   @override
   Widget build(BuildContext context) {
     final rx = context.rx;
-    return Column(
-      children: [
-        const SizedBox(height: 6),
-        Container(
-          width: 78,
-          height: 78,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: [rx.briefStart, rx.briefEnd],
-            ),
-            borderRadius: BorderRadius.circular(26),
-            boxShadow: [
-              BoxShadow(
-                color: rx.shadow,
-                blurRadius: 18,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          alignment: Alignment.center,
-          child: customIcon ?? Icon(icon, size: 36, color: rx.accent),
+    final isDark = context.isDark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+      decoration: BoxDecoration(
+        color: rx.surface.withValues(alpha: isDark ? 0.55 : 0.72),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: isDark ? 0.08 : 0.65),
         ),
-        const SizedBox(height: 16),
-        Text(
-          title,
-          textAlign: TextAlign.center,
-          style: AppTheme.headerStyle(
-            fontSize: 26,
-            color: rx.textPrimary,
-            letterSpacing: -0.6,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: Text(
-            subtitle,
-            textAlign: TextAlign.center,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13.5, color: rx.accent),
+          const SizedBox(width: 5),
+          Text(
+            label,
             style: TextStyle(
-              fontSize: 13.5,
-              height: 1.45,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
               color: rx.textSecondary,
             ),
           ),
-        ),
-        if (statusLabel != null) ...[
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
-            decoration: BoxDecoration(
-              color: statusColor.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Text(
-              statusLabel!,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: statusColor,
-              ),
-            ),
-          ),
         ],
-      ],
+      ),
     );
   }
 }

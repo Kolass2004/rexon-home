@@ -4,10 +4,32 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/app_shell.dart';
 import 'package:rexon_home/src/core/providers/settings_provider.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
+import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
 import 'package:rexon_home/src/features/onboarding/screens/onboarding_screen.dart';
 import 'package:rexon_home/src/rust/frb_generated.dart';
 
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
+
+enum RootDestination {
+  loading,
+  onboarding,
+  home,
+}
+
+RootDestination resolveRootDestination({
+  required bool settingsLoaded,
+  required bool onboardingCompleted,
+  required bool authRestoring,
+  required bool isSignedIn,
+}) {
+  if (!settingsLoaded || authRestoring) {
+    return RootDestination.loading;
+  }
+  if (!isSignedIn || !onboardingCompleted) {
+    return RootDestination.onboarding;
+  }
+  return RootDestination.home;
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -24,18 +46,24 @@ class RexonHomeApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(settingsProvider);
+    final googleAuth = ref.watch(googleAuthProvider);
 
-    Widget home;
-    if (!settings.isLoaded) {
-      home = const Scaffold(
-        key: ValueKey('loading'),
-        body: SizedBox.shrink(),
-      );
-    } else if (!settings.onboardingCompleted) {
-      home = const OnboardingScreen(key: ValueKey('onboarding'));
-    } else {
-      home = const AppShell(key: ValueKey('shell'));
-    }
+    final dest = resolveRootDestination(
+      settingsLoaded: settings.isLoaded,
+      onboardingCompleted: settings.onboardingCompleted,
+      authRestoring: googleAuth.isRestoring,
+      isSignedIn: googleAuth.isSignedIn,
+    );
+
+    final Widget home = switch (dest) {
+      RootDestination.loading => const Scaffold(
+          key: ValueKey('loading'),
+          body: SizedBox.shrink(),
+        ),
+      RootDestination.onboarding =>
+        const OnboardingScreen(key: ValueKey('onboarding')),
+      RootDestination.home => const AppShell(key: ValueKey('shell')),
+    };
 
     return MaterialApp(
       navigatorKey: rootNavigatorKey,

@@ -28,6 +28,7 @@ class FirebaseSyncService {
   static const String _chatHistoryCollection = 'rexon_home_chat_history';
   static const String _sftpCredentialsCollection =
       'rexon_home_sftp_credentials';
+  static const String _totpVaultCollection = 'rexon_home_totp_vault';
   static const int _maxChatDocBytes = 750 * 1024;
 
   static String? _lastError;
@@ -90,6 +91,45 @@ class FirebaseSyncService {
     } catch (e) {
       _lastError = e.toString();
       return null;
+    }
+  }
+
+  /// Pure check whether any Firestore user document already contains persisted data.
+  static bool hasUserDataSnapshot({
+    Map<String, dynamic>? chatData,
+    Map<String, dynamic>? sftpData,
+    Map<String, dynamic>? totpData,
+  }) {
+    final hasChat =
+        chatData != null && ((chatData['sessions'] as List?)?.isNotEmpty == true);
+    final hasSftp =
+        sftpData != null && ((sftpData['profiles'] as List?)?.isNotEmpty == true);
+    final hasTotp = totpData != null &&
+        (((totpData['entries'] as List?)?.isNotEmpty == true) ||
+            totpData['wrappedDek'] is Map);
+    return hasChat || hasSftp || hasTotp;
+  }
+
+  /// Returns `true` if the signed-in user already has Hermes history, SFTP
+  /// profiles, or encrypted TOTP keys stored in Firestore.
+  static Future<bool> hasExistingUserData() async {
+    final uid = currentUid;
+    if (!isInitialized || uid == null || uid.isEmpty) return false;
+    try {
+      final db = FirebaseFirestore.instance;
+      final snaps = await Future.wait([
+        db.collection(_chatHistoryCollection).doc(uid).get(),
+        db.collection(_sftpCredentialsCollection).doc(uid).get(),
+        db.collection(_totpVaultCollection).doc(uid).get(),
+      ]).timeout(const Duration(seconds: 6));
+
+      return hasUserDataSnapshot(
+        chatData: snaps[0].exists ? snaps[0].data() : null,
+        sftpData: snaps[1].exists ? snaps[1].data() : null,
+        totpData: snaps[2].exists ? snaps[2].data() : null,
+      );
+    } catch (_) {
+      return false;
     }
   }
 

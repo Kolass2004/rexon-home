@@ -3,6 +3,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rexon_home/main.dart';
+import 'package:rexon_home/src/core/services/firebase_sync_service.dart';
 import 'package:rexon_home/src/core/services/image_cache_service.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/core/utils/formatters.dart';
@@ -559,6 +561,95 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
     expect(
       sheet.directShareUrl,
       'https://drive.google.com/file/d/doc_1/view',
+    );
+  });
+
+  test('resolveRootDestination enforces Google login before entering app', () {
+    expect(
+      resolveRootDestination(
+        settingsLoaded: false,
+        onboardingCompleted: true,
+        authRestoring: false,
+        isSignedIn: true,
+      ),
+      RootDestination.loading,
+    );
+    expect(
+      resolveRootDestination(
+        settingsLoaded: true,
+        onboardingCompleted: true,
+        authRestoring: true,
+        isSignedIn: false,
+      ),
+      RootDestination.loading,
+    );
+    // Even if onboardingCompleted was cached true, signed-out users stay on onboarding.
+    expect(
+      resolveRootDestination(
+        settingsLoaded: true,
+        onboardingCompleted: true,
+        authRestoring: false,
+        isSignedIn: false,
+      ),
+      RootDestination.onboarding,
+    );
+    expect(
+      resolveRootDestination(
+        settingsLoaded: true,
+        onboardingCompleted: false,
+        authRestoring: false,
+        isSignedIn: true,
+      ),
+      RootDestination.onboarding,
+    );
+    expect(
+      resolveRootDestination(
+        settingsLoaded: true,
+        onboardingCompleted: true,
+        authRestoring: false,
+        isSignedIn: true,
+      ),
+      RootDestination.home,
+    );
+  });
+
+  test('FirebaseSyncService.hasUserDataSnapshot detects existing cloud data', () {
+    expect(FirebaseSyncService.hasUserDataSnapshot(), isFalse);
+    expect(
+      FirebaseSyncService.hasUserDataSnapshot(
+        chatData: {'sessions': []},
+        sftpData: {'profiles': []},
+        totpData: {'entries': []},
+      ),
+      isFalse,
+    );
+    expect(
+      FirebaseSyncService.hasUserDataSnapshot(
+        chatData: {
+          'sessions': [
+            {'id': 's1'},
+          ],
+        },
+      ),
+      isTrue,
+    );
+    expect(
+      FirebaseSyncService.hasUserDataSnapshot(
+        sftpData: {
+          'profiles': [
+            {'host': 'homeserver.rexonspace.in'},
+          ],
+        },
+      ),
+      isTrue,
+    );
+    expect(
+      FirebaseSyncService.hasUserDataSnapshot(
+        totpData: {
+          'wrappedDek': {'salt': 'abc'},
+        },
+      ),
+      isTrue,
     );
   });
 }

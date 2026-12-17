@@ -1,4 +1,3 @@
-import 'dart:ui' show ImageFilter;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -339,12 +338,40 @@ class HomeScreen extends ConsumerWidget {
                             visualDensity: VisualDensity.compact,
                           ),
                           const SizedBox(width: 4),
-                          // Hermes AI Liquid Glass capsule button
-                          _LiquidGlassHermesButton(
-                            isDark: isDark,
-                            onTap: () => Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => const HermesChatScreen(),
+                          // Hermes AI capsule button
+                          Material(
+                            color: rx.accent,
+                            borderRadius: BorderRadius.circular(999),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const HermesChatScreen(),
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 7),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Image.asset(
+                                      'assets/images/hermes_logo_white.png',
+                                      width: 15,
+                                      height: 15,
+                                      filterQuality: FilterQuality.medium,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    const Text(
+                                      'Hermes',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -1558,188 +1585,4 @@ class _InfoBox extends StatelessWidget {
       ),
     );
   }
-}
-
-class _LiquidGlassHermesButton extends StatefulWidget {
-  final bool isDark;
-  final VoidCallback onTap;
-
-  const _LiquidGlassHermesButton({
-    required this.isDark,
-    required this.onTap,
-  });
-
-  @override
-  State<_LiquidGlassHermesButton> createState() =>
-      _LiquidGlassHermesButtonState();
-}
-
-class _LiquidGlassHermesButtonState extends State<_LiquidGlassHermesButton> {
-  bool _pressed = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final rx = context.rx;
-    final isDark = widget.isDark;
-
-    return AnimatedScale(
-      scale: _pressed ? 0.94 : 1.0,
-      duration: const Duration(milliseconds: 110),
-      curve: Curves.easeOutCubic,
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(999),
-          boxShadow: [
-            BoxShadow(
-              color: rx.accent.withValues(alpha: isDark ? 0.30 : 0.18),
-              blurRadius: 16,
-              offset: const Offset(0, 4),
-            ),
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
-              blurRadius: 10,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(999),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-            child: CustomPaint(
-              foregroundPainter: _LiquidGlassRimPainter(
-                isDark: isDark,
-                accent: rx.accent,
-              ),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(999),
-                  splashColor: Colors.white.withValues(alpha: 0.25),
-                  highlightColor: Colors.white.withValues(alpha: 0.12),
-                  onHighlightChanged: (v) => setState(() => _pressed = v),
-                  onTap: widget.onTap,
-                  child: Ink(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(999),
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: isDark
-                            ? [
-                                Colors.white.withValues(alpha: 0.22),
-                                rx.accent.withValues(alpha: 0.26),
-                                Colors.white.withValues(alpha: 0.07),
-                              ]
-                            : [
-                                Colors.white.withValues(alpha: 0.88),
-                                rx.accent.withValues(alpha: 0.14),
-                                Colors.white.withValues(alpha: 0.56),
-                              ],
-                        stops: const [0.0, 0.52, 1.0],
-                      ),
-                    ),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        // Subtle top liquid specular sheen
-                        Positioned(
-                          top: 1.2,
-                          left: 14,
-                          right: 14,
-                          height: 1.2,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(999),
-                              gradient: LinearGradient(
-                                colors: [
-                                  Colors.white.withValues(alpha: 0.0),
-                                  Colors.white.withValues(
-                                      alpha: isDark ? 0.55 : 0.95),
-                                  Colors.white.withValues(alpha: 0.0),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 13,
-                            vertical: 7.5,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Image.asset(
-                                isDark
-                                    ? 'assets/images/hermes_logo_white.png'
-                                    : 'assets/images/hermes_logo_black.png',
-                                width: 15.5,
-                                height: 15.5,
-                                filterQuality: FilterQuality.medium,
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                'Hermes',
-                                style: TextStyle(
-                                  fontFamily: AppTheme.headerFont,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -0.1,
-                                  color: isDark ? Colors.white : rx.textPrimary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LiquidGlassRimPainter extends CustomPainter {
-  final bool isDark;
-  final Color accent;
-
-  _LiquidGlassRimPainter({required this.isDark, required this.accent});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final rrect = RRect.fromRectAndRadius(
-      rect.deflate(0.6),
-      Radius.circular(size.height / 2),
-    );
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.15
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: isDark
-            ? [
-                Colors.white.withValues(alpha: 0.62),
-                Colors.white.withValues(alpha: 0.14),
-                accent.withValues(alpha: 0.48),
-              ]
-            : [
-                Colors.white.withValues(alpha: 0.96),
-                accent.withValues(alpha: 0.28),
-                Colors.white.withValues(alpha: 0.72),
-              ],
-      ).createShader(rect);
-    canvas.drawRRect(rrect, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _LiquidGlassRimPainter oldDelegate) =>
-      oldDelegate.isDark != isDark || oldDelegate.accent != accent;
 }

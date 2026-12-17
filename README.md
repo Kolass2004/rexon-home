@@ -6,7 +6,7 @@
 
 **Unified Android Control Center built with Flutter & Rust**
 
-Daily Brief • Hermes AI Assistant • Blog Reader • Live Server Care • Cloudflare R2 Cloud • High-Speed Rust SFTP Client
+Daily Brief • Calendar & Email • Encrypted 2FA Vault • Hermes AI • Blogs • Server Care • Google Drive • Cloudflare R2 • Rust SFTP
 
 [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
 [![Rust](https://img.shields.io/badge/Rust-russh--sftp-DEA584?logo=rust&logoColor=black)](https://github.com/Eugeny/russh)
@@ -19,17 +19,17 @@ Daily Brief • Hermes AI Assistant • Blog Reader • Live Server Care • Clo
 
 ## Overview
 
-**Rexon Home** unifies personal productivity, homelab monitoring, AI assistance, cloud file hosting, and native LAN/WAN SFTP transfers inside one **One UI–inspired** Android application with full **System / Light / Dark** theme support and `GoogleSans` typography.
+**Rexon Home** unifies personal productivity, homelab monitoring, AI assistance, encrypted 2FA authentication, cloud storage (Google Drive & Cloudflare R2), and native LAN/WAN SFTP transfers inside a **Samsung One UI–inspired** Android application with **System / Light / Dark** theme support and `GoogleSans` typography.
 
 It consolidates multiple standalone services into five clean tabs:
 
 | Tab | Module | What It Does |
 | :--- | :--- | :--- |
-| **Brief** | Daily Brief + Hermes | Weather (`48h` hourly curve & UV), Google Calendar schedule, Gmail previews, daily quotes, and **Hermes AI** multimodal chat |
-| **Blogs** | Editorial Feed | Cached article feed from `rexonspace.in/blogs` with topic filters, search, offline image cache, and Markdown reader |
+| **Brief** | Daily Brief, Calendar, Email, 2FA & Hermes | Weather (`48h` hourly curve & UV), full **Calendar** (`Year / Month / Week / Day`), One UI **Email** client (`Gmail API v1`), encrypted **Rexon Authenticator** vault, and **Hermes AI** multimodal chat |
+| **Blogs** | Editorial Feed | Cached article feed from `rexonspace.in/blogs` with topic filters, search, offline image cache, Markdown reader, and working internal backlinks |
 | **Status** | Server Care | Live service availability, CPU/Memory/Disk/Power telemetry, high-temperature alerts, interactive CPU/RAM chart, and 5s outage grace handling |
-| **Files** | Unified Storage Hub | Integrates **Rexon Cloud (Cloudflare R2)**, **Rust SFTP**, transfer queue summary, recent cloud files, and local device `Download` storage |
-| **Settings** | Config & Sync | System/Light/Dark theme switcher, Google Sign-In & Firebase sync, 5-minute background sync, custom endpoints, polling intervals, and permissions |
+| **Files** | Unified Storage Hub | Integrates **Rexon Cloud (Cloudflare R2)**, **Google Drive (API v3)**, and **Rust SFTP** with live in-app upload/download progress bars, transfer queue, and local `Download` storage |
+| **Settings** | Config, Sync & Reset | Categorized One UI settings, System/Light/Dark switcher, Google profile photo sync, **1-minute** background sync, confirmation-guarded full app logout reset, and permissions |
 
 ---
 
@@ -42,7 +42,7 @@ It consolidates multiple standalone services into five clean tabs:
     <td align="center" width="33%">
       <img src="demo/Screenshot_2026-12-11-22-34-19-787_in.rexonspace.rexon_home.jpg" width="240" alt="Daily Brief Home Screen" /><br />
       <strong>Brief (Home)</strong><br />
-      <sub>Greeting, weather card, KPIs, quote & schedule</sub>
+      <sub>Greeting, weather card, KPIs & schedule</sub>
     </td>
     <td align="center" width="33%">
       <img src="demo/Screenshot_2026-12-11-22-34-29-076_in.rexonspace.rexon_home.jpg" width="240" alt="Schedule Event Detail Sheet" /><br />
@@ -74,7 +74,7 @@ It consolidates multiple standalone services into five clean tabs:
     <td align="center" width="33%">
       <img src="demo/Screenshot_2026-12-11-22-34-45-793_in.rexonspace.rexon_home.jpg" width="240" alt="Unified Files Hub" /><br />
       <strong>Files Hub</strong><br />
-      <sub>Cloud summary, SFTP quick status & recent files</sub>
+      <sub>Cloud summary, Drive, SFTP & recent files</sub>
     </td>
   </tr>
 </table>
@@ -105,20 +105,31 @@ It consolidates multiple standalone services into five clean tabs:
 
 ## Key Capabilities
 
-- **Now Brief Home & 48h Weather**
-  - Personalized time-of-day greeting (`Kolassrexon J`), weather card with humidity, wind speed, and color-coded UV index, plus a scrollable 48-hour Bezier temperature curve (`Today` / `Tomorrow` / `Now -> Next`).
-  - Today-only Google Calendar event lifecycle pills (`Ongoing`, `Upcoming`, `Ended`, `All day`) and recent Gmail previews with native `"Open in Gmail"` deep linking (`rexon_home/gmail`).
+- **One UI Onboarding, Auth Gate & Full Logout Reset**
+  - Soft multi-stop gradient onboarding (`OnboardingScreen`) requiring **Google Sign-In** before entering the app.
+  - Automatically checks Firestore (`rexon_home_chat_history`, `rexon_home_sftp_credentials`, `rexon_home_totp_vault`) on login and takes returning users straight to the Home screen while restoring synced profiles.
+  - Confirmation-guarded logout in Settings (`AppResetService`) disconnects Google, Firebase Auth, Rexon Cloud, and SFTP sessions, clears all `FlutterSecureStorage` keys, image/disk caches, and native preferences/widgets, and resets back to onboarding.
+- **Now Brief Home, Weather & Full Calendar**
+  - Personalized time-of-day greeting using cached Google account display name & profile avatar, weather card with humidity, wind speed, UV index, and scrollable 48-hour forecast curve (`Today / Tomorrow / Now -> Next`).
+  - Full **Calendar** (`Year`, `Month` with fluid spring-physics event sheet, `Week`, and `Day` views with daily hero artwork) accessible via both the **Schedule** KPI card and **View calendar** button.
+- **One UI Email Client (Gmail REST API v1)**
+  - Accessible directly from the Home **Inbox today** card, **View email** button, or tapping any email preview.
+  - Supports `Inbox`, `Unread`, `Starred`, `Sent`, `Drafts`, and `Trash` folders, live search, swipe-to-archive/restore/trash, star/read toggles, and multi-folder + full-thread caching with background prefetching.
+  - Full-width HTML email rendering (`HtmlEmailView` powered by `webview_flutter`) with proportional fit scaling, Dark tint toggle, resolved inline `cid:` & remote images, photo attachment previews with pinch-to-zoom, and **Reply / Reply All / Forward / Compose** with file attachments.
+  - Smart sender avatars (`EmailSenderAvatar`) displaying cached Google photos, Gravatar profile photos, 64 brand SVG logos, or cached domain favicons.
+- **Rexon Authenticator (Zero-Knowledge 2FA TOTP Vault)**
+  - Device biometric/PIN lock (`DeviceAuthService`), QR scanner (`mobile_scanner`) with **Google Authenticator batch export import** (`otpauth-migration://`), manual key entry, 30s live countdown ring, and tap-to-copy codes.
+  - Matches 64 brand SVG icons + domain favicons (`ServiceLogoAvatar`) and syncs encrypted secrets (`AES-256-GCM` + `PBKDF2`) cleanly inside Firestore (`rexon_home_totp_vault`).
 - **Hermes AI Chat**
   - OpenAI-compatible streaming client with multi-session drawer (`Chats` and `Cron` tabs), model selector, Markdown code blocks (`JetBrainsMono`), image/document attachments, native voice recording & playback, background completion notifications, and isolated Firestore history sync (`rexon_home_chat_history`).
-- **Server Care & Telemetry**
-  - Polls live API status (`2s / 5s / 10s / 30s / Off`), highlights high CPU/GPU temperatures, plots interactive CPU/RAM history, links SSH services directly into SFTP, and shows a maintenance state after the 5s response grace period.
-- **Rexon Cloud (Cloudflare R2) & Rust SFTP**
-  - Manage R2 uploads, public/private visibility, custom short slugs, API keys, and native Android sharing.
-  - Native **Rust SFTP engine** (`russh`, `russh-sftp`, `tokio`) over `flutter_rust_bridge`: automatic LAN subnet `:22` discovery, remote/local dual-pane explorer (list & grid views), directory copy/move/rename/delete, and resilient background uploads/downloads via Android foreground service (`TransferForegroundService`) with progress notifications.
-- **Android System Integrations**
-  - **Share Sheet Targets**: Share files directly from other apps into **Upload to Cloud**, **Upload to SFTP**, or choose inside **Rexon Home**.
-  - **Home Screen Widgets** (`RexonWidgets.kt`): Rounded Android widgets for Weather, Server Status, Hermes AI, and Today's Calendar across compact, square, medium, and large layouts.
-  - **5-Minute Background Sync** (`HomeBackgroundSync.kt`, `SyncAlarmReceiver.kt`, `BootReceiver.kt`): Periodic alerts for upcoming (30m) and ended events, new mail, new blog posts, and Hermes cron responses.
+- **Google Drive, Rexon Cloud (R2) & Rust SFTP**
+  - **Google Drive (API v3)**: Folder browsing with breadcrumbs, search & filters (`My Drive`, `All Files`, `Starred`, `Shared`, `Recent`, `Trash`), quota bar, resumable streaming uploads, Workspace doc export/download to `Downloads`, rename, star, trash/restore/delete, and public share links.
+  - **Rexon Cloud (R2)**: Presigned R2 uploads with live in-app percentage & byte progress bars (`OneUiTransferBanner`) inside upload dialogs, Files hub card, Cloud browser, and Android Share sheet, plus public/private visibility toggles and short slugs.
+  - **Rust SFTP Engine**: Native `russh` + `russh-sftp` (`tokio`) via `flutter_rust_bridge` with concurrent LAN `:22` discovery, dual-pane browser, file ops, and wake-locked background transfers (`TransferForegroundService`).
+- **Android System Integrations & Widgets**
+  - **Share Sheet Targets**: Direct targets for **Upload to Cloud**, **Upload to Google Drive**, **Upload to SFTP**, or destination picker inside **Rexon Home**.
+  - **Home Screen Widgets** (`RexonWidgets.kt`): Rounded One UI widgets for Weather, Server Status, Hermes AI, and Today's Calendar across compact, square, medium, and large sizes.
+  - **1-Minute Background Sync** (`HomeBackgroundSync.kt`, `SyncAlarmReceiver.kt`, `BootReceiver.kt`): Periodic alerts for upcoming (`30m`) and ended calendar events, new mail, new blog posts, and Hermes cron updates.
 
 ---
 
@@ -127,41 +138,49 @@ It consolidates multiple standalone services into five clean tabs:
 ```text
 rexon-home/
 ├── android/app/src/main/kotlin/in/rexonspace/rexon_home/
-│   ├── MainActivity.kt               # Share intents, Gmail launch & audio bridge
-│   ├── HomeBackgroundSync.kt         # 5-min sync, Gmail/Calendar/Blog/Hermes checks
-│   ├── TransferForegroundService.kt  # WakeLock + persistent transfer notifications
-│   └── RexonWidgets.kt               # Weather, Status, Hermes & Calendar widgets
+│   ├── MainActivity.kt               # Share intents, Gmail launch, clear data & audio bridge
+│   ├── HomeBackgroundSync.kt         # 1-min sync for Gmail/Calendar/Blog/Hermes alerts
+│   ├── TransferForegroundService.kt  # WakeLock + persistent upload/download notifications
+│   └── RexonWidgets.kt               # Weather, Status, Hermes & Calendar home widgets
 ├── lib/src/
 │   ├── app_shell.dart                # 5-tab navigation shell & deep link router
 │   ├── core/
-│   │   ├── providers/                # Persisted AppSettings & ThemeMode
-│   │   ├── services/                 # Firebase sync, image cache, widget & share bridges
+│   │   ├── providers/                # Persisted AppSettings, ThemeMode & onboarding state
+│   │   ├── services/                 # Firebase sync, full reset, image cache, widget & share bridges
 │   │   ├── theme/app_theme.dart      # RexonColors (Light/Dark) & OneUiCard primitives
-│   │   └── widgets/                  # Markdown block renderer
+│   │   └── widgets/                  # Markdown block renderer with anchors & backlinks
 │   └── features/
-│       ├── blogs/                    # Blog feed, cache & article reader
-│       ├── cloud/                    # R2 auth, storage metrics, file ops & API keys
-│       ├── files/                    # Unified Cloud + SFTP + Downloads hub
+│       ├── authenticator/            # Biometric lock, QR/migration import, AES-256-GCM TOTP vault
+│       ├── blogs/                    # Blog feed, cache & One UI article reader
+│       ├── cloud/                    # R2 auth, storage metrics, live progress & file ops
+│       ├── drive/                    # Google Drive REST v3 browser, resumable uploads & exports
+│       ├── email/                    # Gmail REST v1 client, HTML WebView, sender avatars & compose
+│       ├── files/                    # Unified Cloud + Drive + SFTP + Downloads hub
 │       ├── hermes/                   # AI chat UI, voice notes & session sync
-│       ├── home/                     # Brief home screen & 48h forecast screen
-│       ├── onboarding/               # 3-step animated setup wizard
-│       ├── settings/                 # Theme, endpoints, sync & permissions UI
-│       ├── sftp/                     # Host discovery, dual-pane browser & queue
+│       ├── home/                     # Brief home, 48h forecast & full Year/Month/Week/Day Calendar
+│       ├── onboarding/               # Minimal One UI gradient onboarding & Firestore bypass
+│       ├── settings/                 # Categorized settings, sync controls & full logout reset
+│       ├── sftp/                     # Host discovery, dual-pane browser & transfer queue
 │       └── status/                   # Live service care cards & telemetry chart
 ├── rust/src/api/
 │   ├── discovery.rs                  # Local IP & concurrent TCP port-22 scanner
 │   ├── sftp_session.rs               # russh SSH/SFTP session pool
 │   ├── file_system.rs                # Remote/local listing & file operations
 │   └── transfer.rs                   # Streaming SFTP transfer progress & ETA
+├── assets/
+│   ├── fonts/                        # GoogleSans & JetBrainsMono
+│   ├── images/                       # Hermes branding & daily calendar artwork
+│   └── logos/                        # 64 SVG service/brand logos for TOTP & email avatars
 ├── demo/                             # App screenshots shown above
-└── test/widget_test.dart             # Model & serialization unit tests
+└── test/widget_test.dart             # Unit & widget tests (17 test cases)
 ```
 
 ---
 
 ## Tech Stack
 
-- **Flutter & State Management**: Flutter Material (`material_ui`), `flutter_riverpod`, `flutter_secure_storage`, `dio`, `permission_handler`, `url_launcher`, `file_picker`
+- **Flutter & UI**: `material_ui`, `flutter_riverpod`, `flutter_secure_storage`, `flutter_svg`, `webview_flutter`, `intl`
+- **Networking, Crypto & Media**: `dio`, `mime`, `path_provider`, `file_picker`, `url_launcher`, `permission_handler`, `crypto`, `cryptography`, `mobile_scanner`
 - **Authentication & Sync**: `google_sign_in`, `firebase_core`, `firebase_auth`, `cloud_firestore`
 - **Rust Native Bridge**: `flutter_rust_bridge` (`2.13.0`), `russh` (`0.63.2`), `russh-sftp` (`2.4.0`), `tokio`, `local-ip-address`
 - **Android Build**: `compileSdk = 37`, Java 17, Gradle Kotlin DSL, `com.google.gms.google-services`
@@ -195,3 +214,20 @@ flutter build apk --release
 ```
 
 Output APK: `build/app/outputs/flutter-apk/app-release.apk`
+
+---
+
+## Contributors
+
+<table>
+  <tr>
+    <td><strong>Kolass2004</strong></td>
+    <td><a href="mailto:raniv2057@gmail.com">raniv2057@gmail.com</a></td>
+    <td>Creator & Lead Maintainer</td>
+  </tr>
+  <tr>
+    <td><strong>Angeline-Jenifer</strong></td>
+    <td><a href="mailto:angelinemariajenifer@gmail.com">angelinemariajenifer@gmail.com</a></td>
+    <td>Contributor & Co-Author</td>
+  </tr>
+</table>

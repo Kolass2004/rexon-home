@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
@@ -20,7 +21,11 @@ class EmailInboxScreen extends ConsumerStatefulWidget {
 class _EmailInboxScreenState extends ConsumerState<EmailInboxScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   final ScrollController _scrollCtrl = ScrollController();
+  final Set<String> _selectedIds = <String>{};
   bool _showSearch = false;
+  bool _batchBusy = false;
+
+  bool get _isSelecting => _selectedIds.isNotEmpty;
 
   @override
   void initState() {
@@ -51,6 +56,35 @@ class _EmailInboxScreenState extends ConsumerState<EmailInboxScreen> {
     super.dispose();
   }
 
+  void _toggleSelect(String id) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (!_selectedIds.add(id)) {
+        _selectedIds.remove(id);
+      }
+    });
+  }
+
+  void _clearSelection() {
+    if (_selectedIds.isEmpty) return;
+    setState(() => _selectedIds.clear());
+  }
+
+  void _toggleSelectAll(List<EmailMessage> visible) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      final allSelected =
+          visible.isNotEmpty && visible.every((m) => _selectedIds.contains(m.id));
+      if (allSelected) {
+        _selectedIds.clear();
+      } else {
+        _selectedIds
+          ..clear()
+          ..addAll(visible.map((m) => m.id));
+      }
+    });
+  }
+
   Future<void> _openCompose() async {
     await Navigator.of(context).push<bool>(
       MaterialPageRoute(
@@ -67,6 +101,36 @@ class _EmailInboxScreenState extends ConsumerState<EmailInboxScreen> {
     );
   }
 
+  Future<void> _runBatchAction({
+    required Future<bool> Function(List<EmailMessage> selected) action,
+    required String Function(int count) successMessage,
+  }) async {
+    if (_batchBusy) return;
+    final allMsgs = ref.read(emailProvider).messages;
+    final selected =
+        allMsgs.where((m) => _selectedIds.contains(m.id)).toList();
+    if (selected.isEmpty) return;
+
+    setState(() => _batchBusy = true);
+    try {
+      final ok = await action(selected);
+      if (!mounted) return;
+      setState(() => _batchBusy = false);
+      if (ok) {
+        setState(() => _selectedIds.clear());
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(successMessage(selected.length))),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _batchBusy = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Action failed: $e')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(googleAuthProvider);
@@ -75,230 +139,349 @@ class _EmailInboxScreenState extends ConsumerState<EmailInboxScreen> {
     final rx = context.rx;
     final hasMail = auth.isSignedIn && auth.hasScopes;
 
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_rounded),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        title: _showSearch
-            ? TextField(
-                controller: _searchCtrl,
-                autofocus: true,
-                onChanged: notifier.setSearchQuery,
-                decoration: InputDecoration(
-                  hintText: 'Search Gmail...',
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  filled: false,
-                  suffixIcon: emailState.searchQuery.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.close_rounded, size: 18),
-                          onPressed: () {
-                            _searchCtrl.clear();
-                            notifier.setSearchQuery('');
-                          },
-                        )
-                      : null,
+    final visibleSelected = emailState.messages
+        .where((m) => _selectedIds.contains(m.id))
+        .toList();
+    final allSelected = emailState.messages.isNotEmpty &&
+        visibleSelected.length == emailState.messages.length;
+    final hasAnyUnread = visibleSelected.any((m) => m.isUnread);
+    final hasAnyUnstarred = visibleSelected.any((m) => !m.isStarred);
+
+    return PopScope(
+      canPop: !_isSelecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isSelecting) {
+          _clearSelection();
+        }
+      },
+      child: Scaffold(
+        appBar: _isSelecting
+            ? AppBar(
+                leading: IconButton(
+                  tooltip: 'Cancel selection',
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: _batchBusy ? null : _clearSelection,
                 ),
-              )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    emailState.folder.label,
-                    style: AppTheme.headerStyle(
-                      fontSize: 21,
-                      color: rx.textPrimary,
-                    ),
+                title: Text(
+                  '${visibleSelected.length} selected',
+                  style: AppTheme.headerStyle(
+                    fontSize: 20,
+                    color: rx.textPrimary,
                   ),
-                  if (auth.effectiveEmail.isNotEmpty)
-                    Text(
-                      auth.effectiveEmail,
+                ),
+                actions: [
+                  TextButton.icon(
+                    onPressed: _batchBusy
+                        ? null
+                        : () => _toggleSelectAll(emailState.messages),
+                    icon: Icon(
+                      allSelected
+                          ? Icons.check_circle_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      size: 19,
+                      color: rx.accent,
+                    ),
+                    label: Text(
+                      allSelected ? 'None' : 'All',
                       style: TextStyle(
-                        fontSize: 11.5,
-                        color: rx.textMuted,
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.w700,
+                        color: rx.accent,
                       ),
                     ),
+                  ),
+                  const SizedBox(width: 6),
                 ],
-              ),
-        actions: [
-          if (hasMail)
-            IconButton(
-              tooltip: _showSearch ? 'Close search' : 'Search emails',
-              icon: Icon(
-                _showSearch ? Icons.search_off_rounded : Icons.search_rounded,
-                color: rx.textPrimary,
-              ),
-              onPressed: () {
-                setState(() => _showSearch = !_showSearch);
-                if (!_showSearch && emailState.searchQuery.isNotEmpty) {
-                  _searchCtrl.clear();
-                  notifier.setSearchQuery('');
-                }
-              },
-            ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      floatingActionButton: hasMail
-          ? FloatingActionButton.extended(
-              onPressed: _openCompose,
-              backgroundColor: rx.accent,
-              foregroundColor: Colors.white,
-              icon: const Icon(Icons.edit_rounded),
-              label: const Text(
-                'Compose',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-            )
-          : null,
-      body: !hasMail
-          ? _buildAuthRequired(auth, rx)
-          : Column(
-              children: [
-                // Horizontal One UI folder pills
-                SizedBox(
-                  height: 44,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    children: [
-                      for (final folder in EmailFolder.values)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(folder.label),
-                            selected: emailState.folder == folder,
-                            onSelected: (_) =>
-                                unawaited(notifier.setFolder(folder)),
-                            showCheckmark: false,
-                            selectedColor: rx.accent,
-                            backgroundColor: rx.surface,
-                            side: BorderSide(
-                              color: emailState.folder == folder
-                                  ? rx.accent
-                                  : rx.border,
-                            ),
-                            labelStyle: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: emailState.folder == folder
-                                  ? Colors.white
-                                  : rx.textSecondary,
+              )
+            : AppBar(
+                leading: IconButton(
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+                title: _showSearch
+                    ? TextField(
+                        controller: _searchCtrl,
+                        autofocus: true,
+                        onChanged: notifier.setSearchQuery,
+                        decoration: InputDecoration(
+                          hintText: 'Search Gmail...',
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                          filled: false,
+                          suffixIcon: emailState.searchQuery.isNotEmpty
+                              ? IconButton(
+                                  icon:
+                                      const Icon(Icons.close_rounded, size: 18),
+                                  onPressed: () {
+                                    _searchCtrl.clear();
+                                    notifier.setSearchQuery('');
+                                  },
+                                )
+                              : null,
+                        ),
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            emailState.folder.label,
+                            style: AppTheme.headerStyle(
+                              fontSize: 21,
+                              color: rx.textPrimary,
                             ),
                           ),
-                        ),
-                    ],
-                  ),
+                          if (auth.effectiveEmail.isNotEmpty)
+                            Text(
+                              auth.effectiveEmail,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: rx.textMuted,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                        ],
+                      ),
+                actions: [
+                  if (hasMail)
+                    IconButton(
+                      tooltip: _showSearch ? 'Close search' : 'Search emails',
+                      icon: Icon(
+                        _showSearch
+                            ? Icons.search_off_rounded
+                            : Icons.search_rounded,
+                        color: rx.textPrimary,
+                      ),
+                      onPressed: () {
+                        setState(() => _showSearch = !_showSearch);
+                        if (!_showSearch && emailState.searchQuery.isNotEmpty) {
+                          _searchCtrl.clear();
+                          notifier.setSearchQuery('');
+                        }
+                      },
+                    ),
+                  const SizedBox(width: 4),
+                ],
+              ),
+        floatingActionButton: hasMail && !_isSelecting
+            ? FloatingActionButton.extended(
+                onPressed: _openCompose,
+                backgroundColor: rx.accent,
+                foregroundColor: Colors.white,
+                icon: const Icon(Icons.edit_rounded),
+                label: const Text(
+                  'Compose',
+                  style: TextStyle(fontWeight: FontWeight.w700),
                 ),
+              )
+            : null,
+        bottomNavigationBar: _isSelecting
+            ? _BatchSelectionBar(
+                folder: emailState.folder,
+                busy: _batchBusy,
+                markAsRead: hasAnyUnread,
+                markAsStarred: hasAnyUnstarred,
+                onArchive: () => _runBatchAction(
+                  action: notifier.batchArchive,
+                  successMessage: (n) =>
+                      '$n email${n == 1 ? '' : 's'} archived',
+                ),
+                onRestore: () => _runBatchAction(
+                  action: notifier.batchRestoreFromTrash,
+                  successMessage: (n) =>
+                      '$n email${n == 1 ? '' : 's'} restored',
+                ),
+                onDelete: () => _runBatchAction(
+                  action: notifier.batchMoveToTrash,
+                  successMessage: (n) =>
+                      '$n email${n == 1 ? '' : 's'} moved to Trash',
+                ),
+                onToggleRead: () => _runBatchAction(
+                  action: (list) =>
+                      notifier.batchMarkRead(list, markRead: hasAnyUnread),
+                  successMessage: (n) =>
+                      '$n email${n == 1 ? '' : 's'} marked ${hasAnyUnread ? 'read' : 'unread'}',
+                ),
+                onToggleStar: () => _runBatchAction(
+                  action: (list) =>
+                      notifier.batchSetStarred(list, starred: hasAnyUnstarred),
+                  successMessage: (n) =>
+                      '$n email${n == 1 ? '' : 's'} ${hasAnyUnstarred ? 'starred' : 'unstarred'}',
+                ),
+              )
+            : null,
+        body: !hasMail
+            ? _buildAuthRequired(auth, rx)
+            : Column(
+                children: [
+                  if (_batchBusy)
+                    LinearProgressIndicator(
+                      minHeight: 2.5,
+                      backgroundColor: Colors.transparent,
+                      valueColor: AlwaysStoppedAnimation(rx.accent),
+                    ),
 
-                if (emailState.error != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: rx.danger.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(14),
+                  // Horizontal One UI folder pills
+                  SizedBox(
+                    height: 44,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 4,
                       ),
-                      child: Text(
-                        emailState.error!,
-                        style: TextStyle(fontSize: 12.5, color: rx.danger),
-                      ),
+                      children: [
+                        for (final folder in EmailFolder.values)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              label: Text(folder.label),
+                              selected: emailState.folder == folder,
+                              onSelected: (_) {
+                                _clearSelection();
+                                unawaited(notifier.setFolder(folder));
+                              },
+                              showCheckmark: false,
+                              selectedColor: rx.accent,
+                              backgroundColor: rx.surface,
+                              side: BorderSide(
+                                color: emailState.folder == folder
+                                    ? rx.accent
+                                    : rx.border,
+                              ),
+                              labelStyle: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: emailState.folder == folder
+                                    ? Colors.white
+                                    : rx.textSecondary,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
 
-                // Mail List
-                Expanded(
-                  child: RefreshIndicator(
-                    onRefresh: notifier.refresh,
-                    child: emailState.isLoading && emailState.messages.isEmpty
-                        ? const Center(child: CircularProgressIndicator())
-                        : emailState.messages.isEmpty
-                            ? ListView(
-                                physics:
-                                    const AlwaysScrollableScrollPhysics(),
-                                children: [
-                                  SizedBox(
-                                    height: MediaQuery.of(context).size.height *
-                                        0.48,
-                                    child: Center(
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.mark_email_read_outlined,
-                                            size: 46,
-                                            color: rx.textMuted,
-                                          ),
-                                          const SizedBox(height: 10),
-                                          Text(
-                                            emailState.searchQuery.isNotEmpty
-                                                ? 'No emails match "${emailState.searchQuery}"'
-                                                : 'No messages in ${emailState.folder.label}',
-                                            style: TextStyle(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w600,
-                                              color: rx.textSecondary,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              )
-                            : ListView.separated(
-                                controller: _scrollCtrl,
-                                physics:
-                                    const AlwaysScrollableScrollPhysics(),
-                                padding:
-                                    const EdgeInsets.fromLTRB(16, 8, 16, 96),
-                                itemCount: emailState.messages.length +
-                                    (emailState.isLoadingMore ? 1 : 0),
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(height: 8),
-                                itemBuilder: (_, idx) {
-                                  if (idx >= emailState.messages.length) {
-                                    return const Padding(
-                                      padding: EdgeInsets.all(16),
+                  if (emailState.error != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: rx.danger.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          emailState.error!,
+                          style: TextStyle(fontSize: 12.5, color: rx.danger),
+                        ),
+                      ),
+                    ),
+
+                  // Mail List
+                  Expanded(
+                    child: RefreshIndicator(
+                      onRefresh: notifier.refresh,
+                      child: emailState.isLoading && emailState.messages.isEmpty
+                          ? const Center(child: CircularProgressIndicator())
+                          : emailState.messages.isEmpty
+                              ? ListView(
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  children: [
+                                    SizedBox(
+                                      height:
+                                          MediaQuery.of(context).size.height *
+                                              0.48,
                                       child: Center(
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2.2,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.mark_email_read_outlined,
+                                              size: 46,
+                                              color: rx.textMuted,
+                                            ),
+                                            const SizedBox(height: 10),
+                                            Text(
+                                              emailState.searchQuery.isNotEmpty
+                                                  ? 'No emails match "${emailState.searchQuery}"'
+                                                  : 'No messages in ${emailState.folder.label}',
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: rx.textSecondary,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ),
+                                    ),
+                                  ],
+                                )
+                              : ListView.separated(
+                                  controller: _scrollCtrl,
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  padding: EdgeInsets.fromLTRB(
+                                    16,
+                                    8,
+                                    16,
+                                    _isSelecting ? 24 : 96,
+                                  ),
+                                  itemCount: emailState.messages.length +
+                                      (emailState.isLoadingMore ? 1 : 0),
+                                  separatorBuilder: (_, _) =>
+                                      const SizedBox(height: 8),
+                                  itemBuilder: (_, idx) {
+                                    if (idx >= emailState.messages.length) {
+                                      return const Padding(
+                                        padding: EdgeInsets.all(16),
+                                        child: Center(
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2.2,
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    final msg = emailState.messages[idx];
+                                    final selected =
+                                        _selectedIds.contains(msg.id);
+                                    return _EmailCardRow(
+                                      msg: msg,
+                                      folder: emailState.folder,
+                                      selectionMode: _isSelecting,
+                                      isSelected: selected,
+                                      onTap: () {
+                                        if (_isSelecting) {
+                                          _toggleSelect(msg.id);
+                                        } else {
+                                          unawaited(_openDetail(msg));
+                                        }
+                                      },
+                                      onLongPress: () => _toggleSelect(msg.id),
+                                      onAvatarTap: () => _toggleSelect(msg.id),
+                                      onToggleStar: () =>
+                                          unawaited(notifier.toggleStar(msg)),
+                                      onSwipeAction: () async {
+                                        if (emailState.folder ==
+                                            EmailFolder.trash) {
+                                          await notifier.restoreFromTrash(msg);
+                                        } else if (emailState.folder ==
+                                            EmailFolder.inbox) {
+                                          await notifier.archiveMessage(msg);
+                                        } else {
+                                          await notifier.moveToTrash(msg);
+                                        }
+                                      },
                                     );
-                                  }
-                                  final msg = emailState.messages[idx];
-                                  return _EmailCardRow(
-                                    msg: msg,
-                                    folder: emailState.folder,
-                                    onTap: () => unawaited(_openDetail(msg)),
-                                    onToggleStar: () =>
-                                        unawaited(notifier.toggleStar(msg)),
-                                    onSwipeAction: () async {
-                                      if (emailState.folder ==
-                                          EmailFolder.trash) {
-                                        await notifier.restoreFromTrash(msg);
-                                      } else if (emailState.folder ==
-                                          EmailFolder.inbox) {
-                                        await notifier.archiveMessage(msg);
-                                      } else {
-                                        await notifier.moveToTrash(msg);
-                                      }
-                                    },
-                                  );
-                                },
-                              ),
+                                  },
+                                ),
+                    ),
                   ),
-                ),
-              ],
-            ),
+                ],
+              ),
+      ),
     );
   }
 
@@ -352,17 +535,152 @@ class _EmailInboxScreenState extends ConsumerState<EmailInboxScreen> {
   }
 }
 
+class _BatchSelectionBar extends StatelessWidget {
+  final EmailFolder folder;
+  final bool busy;
+  final bool markAsRead;
+  final bool markAsStarred;
+  final VoidCallback onArchive;
+  final VoidCallback onRestore;
+  final VoidCallback onDelete;
+  final VoidCallback onToggleRead;
+  final VoidCallback onToggleStar;
+
+  const _BatchSelectionBar({
+    required this.folder,
+    required this.busy,
+    required this.markAsRead,
+    required this.markAsStarred,
+    required this.onArchive,
+    required this.onRestore,
+    required this.onDelete,
+    required this.onToggleRead,
+    required this.onToggleStar,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    final isTrash = folder == EmailFolder.trash;
+
+    return SafeArea(
+      top: false,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+        decoration: BoxDecoration(
+          color: rx.surface,
+          border: Border(top: BorderSide(color: rx.border)),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: [
+            if (isTrash)
+              _BatchBarButton(
+                icon: Icons.restore_from_trash_rounded,
+                label: 'Restore',
+                color: rx.success,
+                onTap: busy ? null : onRestore,
+              )
+            else ...[
+              _BatchBarButton(
+                icon: Icons.archive_outlined,
+                label: 'Archive',
+                color: rx.accent,
+                onTap: busy ? null : onArchive,
+              ),
+              _BatchBarButton(
+                icon: Icons.delete_outline_rounded,
+                label: 'Delete',
+                color: rx.danger,
+                onTap: busy ? null : onDelete,
+              ),
+            ],
+            _BatchBarButton(
+              icon: markAsRead
+                  ? Icons.mark_email_read_outlined
+                  : Icons.mark_email_unread_outlined,
+              label: markAsRead ? 'Read' : 'Unread',
+              color: rx.textPrimary,
+              onTap: busy ? null : onToggleRead,
+            ),
+            _BatchBarButton(
+              icon:
+                  markAsStarred ? Icons.star_rounded : Icons.star_outline_rounded,
+              label: markAsStarred ? 'Star' : 'Unstar',
+              color: markAsStarred ? rx.warning : rx.textSecondary,
+              onTap: busy ? null : onToggleStar,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BatchBarButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback? onTap;
+
+  const _BatchBarButton({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 22,
+              color: onTap == null ? rx.textMuted : color,
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: onTap == null ? rx.textMuted : rx.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _EmailCardRow extends StatelessWidget {
   final EmailMessage msg;
   final EmailFolder folder;
+  final bool selectionMode;
+  final bool isSelected;
   final VoidCallback onTap;
+  final VoidCallback onLongPress;
+  final VoidCallback onAvatarTap;
   final VoidCallback onToggleStar;
   final Future<void> Function() onSwipeAction;
 
   const _EmailCardRow({
     required this.msg,
     required this.folder,
+    required this.selectionMode,
+    required this.isSelected,
     required this.onTap,
+    required this.onLongPress,
+    required this.onAvatarTap,
     required this.onToggleStar,
     required this.onSwipeAction,
   });
@@ -380,6 +698,155 @@ class _EmailCardRow extends StatelessWidget {
         ? Icons.restore_from_trash_rounded
         : (isInbox ? Icons.archive_outlined : Icons.delete_outline_rounded);
 
+    final card = OneUiCard(
+      radius: 22,
+      color: isSelected ? rx.accentSoft.withValues(alpha: 0.72) : null,
+      border: isSelected
+          ? BorderSide(color: rx.accent.withValues(alpha: 0.55), width: 1.2)
+          : null,
+      padding: EdgeInsets.zero,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(22),
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 13, 8, 13),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onAvatarTap,
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  switchInCurve: Curves.easeOutBack,
+                  child: isSelected
+                      ? Container(
+                          key: const ValueKey('selected'),
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: rx.accent,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.check_rounded,
+                            color: rx.onAccent,
+                            size: 22,
+                          ),
+                        )
+                      : KeyedSubtree(
+                          key: ValueKey('avatar_${msg.id}'),
+                          child: EmailSenderAvatar(fromRaw: msg.from, size: 44),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        if (msg.isUnread)
+                          Container(
+                            width: 7,
+                            height: 7,
+                            margin: const EdgeInsets.only(right: 6),
+                            decoration: BoxDecoration(
+                              color: rx.accent,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        Expanded(
+                          child: Text(
+                            sender,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: msg.isUnread
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: msg.isUnread
+                                  ? rx.textPrimary
+                                  : rx.textSecondary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          msg.listDateLabel,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: msg.isUnread
+                                ? FontWeight.w700
+                                : FontWeight.w400,
+                            color: msg.isUnread ? rx.accent : rx.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      msg.subject,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight:
+                            msg.isUnread ? FontWeight.w700 : FontWeight.w500,
+                        color: rx.textPrimary,
+                      ),
+                    ),
+                    if (msg.snippet.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        msg.snippet,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: rx.textMuted,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (selectionMode)
+                Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Icon(
+                    isSelected
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    size: 20,
+                    color: isSelected ? rx.accent : rx.textMuted,
+                  ),
+                )
+              else
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onToggleStar,
+                  icon: Icon(
+                    msg.isStarred
+                        ? Icons.star_rounded
+                        : Icons.star_outline_rounded,
+                    size: 20,
+                    color: msg.isStarred ? rx.warning : rx.textMuted,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (selectionMode) {
+      return card;
+    }
+
     return Dismissible(
       key: ValueKey('mail_${msg.id}'),
       direction: DismissDirection.endToStart,
@@ -393,99 +860,7 @@ class _EmailCardRow extends StatelessWidget {
         child: Icon(swipeIcon, color: swipeColor),
       ),
       onDismissed: (_) => unawaited(onSwipeAction()),
-      child: OneUiCard(
-        radius: 22,
-        onTap: onTap,
-        padding: const EdgeInsets.fromLTRB(14, 13, 8, 13),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            EmailSenderAvatar(fromRaw: msg.from, size: 44),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      if (msg.isUnread)
-                        Container(
-                          width: 7,
-                          height: 7,
-                          margin: const EdgeInsets.only(right: 6),
-                          decoration: BoxDecoration(
-                            color: rx.accent,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      Expanded(
-                        child: Text(
-                          sender,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: msg.isUnread
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                            color: msg.isUnread
-                                ? rx.textPrimary
-                                : rx.textSecondary,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        msg.listDateLabel,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight:
-                              msg.isUnread ? FontWeight.w700 : FontWeight.w400,
-                          color: msg.isUnread ? rx.accent : rx.textMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    msg.subject,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight:
-                          msg.isUnread ? FontWeight.w700 : FontWeight.w500,
-                      color: rx.textPrimary,
-                    ),
-                  ),
-                  if (msg.snippet.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      msg.snippet,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: rx.textMuted,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              onPressed: onToggleStar,
-              icon: Icon(
-                msg.isStarred ? Icons.star_rounded : Icons.star_outline_rounded,
-                size: 20,
-                color: msg.isStarred ? rx.warning : rx.textMuted,
-              ),
-            ),
-          ],
-        ),
-      ),
+      child: card,
     );
   }
 }
-

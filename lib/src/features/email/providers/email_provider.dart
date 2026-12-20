@@ -447,6 +447,127 @@ class EmailNotifier extends StateNotifier<EmailState> {
     return true;
   }
 
+  Future<bool> batchMarkRead(
+    List<EmailMessage> msgs, {
+    required bool markRead,
+  }) async {
+    if (msgs.isEmpty) return false;
+    final headers = await _modifyHeaders();
+    if (headers == null) return false;
+    final ids = msgs.map((m) => m.id).toList();
+    await _client.batchModifyLabels(
+      headers,
+      messageIds: ids,
+      addLabels: markRead ? const [] : const ['UNREAD'],
+      removeLabels: markRead ? const ['UNREAD'] : const [],
+    );
+    final idSet = ids.toSet();
+    final updated = [
+      for (final m in state.messages)
+        if (idSet.contains(m.id))
+          m.copyWith(
+            labelIds: markRead
+                ? m.labelIds.where((l) => l != 'UNREAD').toList()
+                : {...m.labelIds, 'UNREAD'}.toList(),
+          )
+        else
+          m,
+    ];
+    state = state.copyWith(messages: updated);
+    unawaited(_saveFolderCache(state.folder, updated));
+    unawaited(_ref.read(homeProvider.notifier).fetchGoogleData());
+    return true;
+  }
+
+  Future<bool> batchSetStarred(
+    List<EmailMessage> msgs, {
+    required bool starred,
+  }) async {
+    if (msgs.isEmpty) return false;
+    final headers = await _modifyHeaders();
+    if (headers == null) return false;
+    final ids = msgs.map((m) => m.id).toList();
+    await _client.batchModifyLabels(
+      headers,
+      messageIds: ids,
+      addLabels: starred ? const ['STARRED'] : const [],
+      removeLabels: starred ? const [] : const ['STARRED'],
+    );
+    final idSet = ids.toSet();
+    final updated = (state.folder == EmailFolder.starred && !starred)
+        ? state.messages.where((m) => !idSet.contains(m.id)).toList()
+        : [
+            for (final m in state.messages)
+              if (idSet.contains(m.id))
+                m.copyWith(
+                  labelIds: starred
+                      ? {...m.labelIds, 'STARRED'}.toList()
+                      : m.labelIds.where((l) => l != 'STARRED').toList(),
+                )
+              else
+                m,
+          ];
+    state = state.copyWith(messages: updated);
+    unawaited(_saveFolderCache(state.folder, updated));
+    return true;
+  }
+
+  Future<bool> batchArchive(List<EmailMessage> msgs) async {
+    if (msgs.isEmpty) return false;
+    final headers = await _modifyHeaders();
+    if (headers == null) return false;
+    final ids = msgs.map((m) => m.id).toList();
+    await _client.batchModifyLabels(
+      headers,
+      messageIds: ids,
+      removeLabels: const ['INBOX'],
+    );
+    final idSet = ids.toSet();
+    final remaining = state.messages.where((m) => !idSet.contains(m.id)).toList();
+    state = state.copyWith(messages: remaining);
+    unawaited(_saveFolderCache(state.folder, remaining));
+    unawaited(_ref.read(homeProvider.notifier).fetchGoogleData());
+    return true;
+  }
+
+  Future<bool> batchMoveToTrash(List<EmailMessage> msgs) async {
+    if (msgs.isEmpty) return false;
+    final headers = await _modifyHeaders();
+    if (headers == null) return false;
+    final ids = msgs.map((m) => m.id).toList();
+    await _client.batchModifyLabels(
+      headers,
+      messageIds: ids,
+      addLabels: const ['TRASH'],
+      removeLabels: const ['INBOX'],
+    );
+    final idSet = ids.toSet();
+    final remaining = state.messages.where((m) => !idSet.contains(m.id)).toList();
+    state = state.copyWith(messages: remaining);
+    unawaited(_saveFolderCache(state.folder, remaining));
+    unawaited(_ref.read(homeProvider.notifier).fetchGoogleData());
+    return true;
+  }
+
+  Future<bool> batchRestoreFromTrash(List<EmailMessage> msgs) async {
+    if (msgs.isEmpty) return false;
+    final headers = await _modifyHeaders();
+    if (headers == null) return false;
+    final ids = msgs.map((m) => m.id).toList();
+    await _client.batchModifyLabels(
+      headers,
+      messageIds: ids,
+      addLabels: const ['INBOX'],
+      removeLabels: const ['TRASH'],
+    );
+    final idSet = ids.toSet();
+    final remaining = state.messages.where((m) => !idSet.contains(m.id)).toList();
+    state = state.copyWith(messages: remaining);
+    unawaited(_saveFolderCache(state.folder, remaining));
+    unawaited(_ref.read(homeProvider.notifier).fetchGoogleData());
+    return true;
+  }
+
   Future<bool> sendEmail({
     required String to,
     String cc = '',

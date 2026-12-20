@@ -280,6 +280,35 @@ class GmailApiClient {
     }
   }
 
+  /// Modifies labels on multiple messages at once via Gmail `batchModify`.
+  Future<void> batchModifyLabels(
+    Map<String, String> headers, {
+    required List<String> messageIds,
+    List<String> addLabels = const [],
+    List<String> removeLabels = const [],
+  }) async {
+    if (messageIds.isEmpty) return;
+    try {
+      await _dio.post<void>(
+        '$_base/messages/batchModify',
+        data: <String, dynamic>{
+          'ids': messageIds,
+          if (addLabels.isNotEmpty) 'addLabelIds': addLabels,
+          if (removeLabels.isNotEmpty) 'removeLabelIds': removeLabels,
+        },
+        options: Options(
+          headers: <String, String>{
+            ...headers,
+            'Content-Type': 'application/json; charset=UTF-8',
+          },
+        ),
+      );
+    } catch (e) {
+      final code = e is DioException ? e.response?.statusCode : null;
+      throw GmailApiException(_extractError(e), statusCode: code);
+    }
+  }
+
   Future<void> trashMessage(Map<String, String> headers, String messageId) async {
     try {
       await _dio.post<Map<String, dynamic>>(

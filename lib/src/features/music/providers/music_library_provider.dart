@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:rexon_home/src/features/music/models/music_models.dart';
 import 'package:rexon_home/src/features/music/providers/music_provider.dart';
+import 'package:rexon_home/src/features/music/services/innertube_client.dart';
 import 'package:rexon_home/src/features/music/services/stream_resolver.dart';
 import 'package:rexon_home/src/features/music/services/yt_music_auth_service.dart';
 
@@ -374,10 +375,47 @@ class MusicLibraryNotifier extends Notifier<MusicLibraryState> {
   Future<void> loadExplore() async {
     state = state.copyWith(exploreLoading: true);
     try {
-      final feed = await ref.read(innertubeClientProvider).fetchExplore();
+      final yt = ref.read(innertubeClientProvider);
+      final feed = await yt.fetchExplore();
       state = state.copyWith(exploreLoading: false, exploreFeed: feed);
+      unawaited(_hydrateExploreMoodThumbnails(yt, feed.moodsAndGenres));
     } catch (_) {
       state = state.copyWith(exploreLoading: false);
+    }
+  }
+
+  Future<void> _hydrateExploreMoodThumbnails(
+    InnertubeClient yt,
+    List<MoodGenreTile> initialTiles,
+  ) async {
+    if (initialTiles.isEmpty) return;
+    final list = List<MoodGenreTile>.from(initialTiles);
+    const batchSize = 4;
+    for (var i = 0; i < list.length && i < 36; i += batchSize) {
+      final end = (i + batchSize).clamp(0, list.length);
+      var changed = false;
+      await Future.wait(
+        List.generate(end - i, (offset) async {
+          final idx = i + offset;
+          final tile = list[idx];
+          if (tile.thumbnailUrl != null && tile.thumbnailUrl!.isNotEmpty) {
+            return;
+          }
+          final url = await yt.fetchMoodGenreThumbnail(
+            tile.browseId,
+            params: tile.params,
+          );
+          if (url != null && url.isNotEmpty) {
+            list[idx] = tile.copyWith(thumbnailUrl: url);
+            changed = true;
+          }
+        }),
+      );
+      if (changed) {
+        state = state.copyWith(
+          exploreFeed: state.exploreFeed.copyWith(moodsAndGenres: List.of(list)),
+        );
+      }
     }
   }
 

@@ -307,13 +307,23 @@ class MoodGenreTile {
   final String browseId;
   final String? params;
   final int stripeColor;
+  final String? thumbnailUrl;
 
   const MoodGenreTile({
     required this.title,
     required this.browseId,
     this.params,
     this.stripeColor = 0xFF3E8BFF,
+    this.thumbnailUrl,
   });
+
+  MoodGenreTile copyWith({String? thumbnailUrl}) => MoodGenreTile(
+        title: title,
+        browseId: browseId,
+        params: params,
+        stripeColor: stripeColor,
+        thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
+      );
 }
 
 class MoodGenreSection {
@@ -331,6 +341,15 @@ class MusicExploreFeed {
     this.shelves = const [],
     this.moodsAndGenres = const [],
   });
+
+  MusicExploreFeed copyWith({
+    List<MusicShelf>? shelves,
+    List<MoodGenreTile>? moodsAndGenres,
+  }) =>
+      MusicExploreFeed(
+        shelves: shelves ?? this.shelves,
+        moodsAndGenres: moodsAndGenres ?? this.moodsAndGenres,
+      );
 }
 
 enum MusicBrowseType { album, playlist, artist, mood }

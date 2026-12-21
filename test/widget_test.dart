@@ -1280,6 +1280,17 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('Continue Playing'), findsOneWidget);
     expect(find.text('From AutoPlay'), findsOneWidget);
+
+    const tile = MoodGenreTile(
+      title: 'Chill',
+      browseId: 'FEmusic_moods_and_genres_category',
+      stripeColor: 0xFF6A88B0,
+    );
+    final withArt = tile.copyWith(thumbnailUrl: 'https://example.com/chill.jpg');
+    expect(withArt.thumbnailUrl, 'https://example.com/chill.jpg');
+    const feed = MusicExploreFeed(moodsAndGenres: [tile]);
+    expect(feed.copyWith(moodsAndGenres: [withArt]).moodsAndGenres.first.thumbnailUrl,
+        'https://example.com/chill.jpg');
   });
 }
 

@@ -309,18 +309,40 @@ class InnertubeClient {
     return parseMusicHomeFeed(json);
   }
 
+  final Map<String, List<MusicShelf>> _moodShelfCache = {};
+
   Future<MusicExploreFeed> fetchExplore() async {
-    final json = await postMusic(
-      'browse',
-      bodyExtras: {'browseId': 'FEmusic_explore'},
+    final results = await Future.wait([
+      postMusic('browse', bodyExtras: {'browseId': 'FEmusic_explore'}),
+      postMusic('browse', bodyExtras: {'browseId': 'FEmusic_moods_and_genres'})
+          .catchError((_) => const <String, dynamic>{}),
+    ]);
+    final primary = parseMusicExploreFeed(results[0]);
+    final fullMoods = parseMusicExploreFeed(results[1]).moodsAndGenres;
+
+    // Deduplicate Moods & Genres while excluding self-link hub button
+    final seen = <String>{};
+    final combinedMoods = <MoodGenreTile>[];
+    for (final m in [...primary.moodsAndGenres, ...fullMoods]) {
+      if (m.browseId == 'FEmusic_moods_and_genres') continue;
+      final key = '${m.browseId}|${m.params ?? ''}';
+      if (seen.add(key)) {
+        combinedMoods.add(m);
+      }
+    }
+    return MusicExploreFeed(
+      shelves: primary.shelves,
+      moodsAndGenres: combinedMoods,
     );
-    return parseMusicExploreFeed(json);
   }
 
   Future<List<MusicShelf>> fetchMoodGenreBrowse(
     String browseId, {
     String? params,
   }) async {
+    final key = '$browseId:${params ?? ''}';
+    final cached = _moodShelfCache[key];
+    if (cached != null) return cached;
     final json = await postMusic(
       'browse',
       bodyExtras: {
@@ -328,7 +350,28 @@ class InnertubeClient {
         if (params != null && params.isNotEmpty) 'params': params,
       },
     );
-    return parseShelvesFromDocument(json);
+    final shelves = parseShelvesFromDocument(json);
+    _moodShelfCache[key] = shelves;
+    return shelves;
+  }
+
+  /// Fetches the first real playlist/album cover for a Mood/Genre category card.
+  Future<String?> fetchMoodGenreThumbnail(
+    String browseId, {
+    String? params,
+  }) async {
+    try {
+      final shelves = await fetchMoodGenreBrowse(browseId, params: params);
+      for (final shelf in shelves) {
+        for (final item in shelf.items) {
+          final t = item.thumbnailUrl;
+          if (t != null && t.isNotEmpty) {
+            return artworkAt(t, px: 544);
+          }
+        }
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<MusicBrowseDetail> browse(String browseId, {String? params}) async {

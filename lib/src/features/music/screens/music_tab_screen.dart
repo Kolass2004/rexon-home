@@ -569,12 +569,13 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
             ),
           if (lib.exploreFeed.moodsAndGenres.isNotEmpty) ...[
             Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
               child: Text(
                 'Moods & Genres',
                 style: TextStyle(
-                  fontSize: 18,
+                  fontSize: 19,
                   fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
                   color: rx.textPrimary,
                 ),
               ),
@@ -584,60 +585,34 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
               physics: const NeverScrollableScrollPhysics(),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: 3.1,
+                mainAxisSpacing: 11,
+                crossAxisSpacing: 11,
+                childAspectRatio: 1.72,
               ),
               itemCount: lib.exploreFeed.moodsAndGenres.length,
               itemBuilder: (_, idx) {
                 final tile = lib.exploreFeed.moodsAndGenres[idx];
-                final stripe = Color(tile.stripeColor).withValues(alpha: 1.0);
-                return OneUiCard(
-                  radius: 16,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                return _MoodGenreImageCard(
+                  tile: tile,
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => MusicDetailScreen(
                         browseId: tile.browseId,
                         params: tile.params,
                         initialTitle: tile.title,
+                        initialThumb: tile.thumbnailUrl,
                       ),
                     ),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 5,
-                        height: 26,
-                        decoration: BoxDecoration(
-                          color: stripe,
-                          borderRadius: BorderRadius.circular(3),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          tile.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13.5,
-                            color: rx.textPrimary,
-                          ),
-                        ),
-                      ),
-                    ],
                   ),
                 );
               },
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 22),
           ],
           for (final shelf in lib.exploreFeed.shelves) ...[
             _ShelfHeader(shelf: shelf),
             SizedBox(
-              height: 196,
+              height: 204,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: shelf.items.length,
@@ -645,16 +620,39 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
                 itemBuilder: (_, idx) {
                   final item = shelf.items[idx];
                   return SizedBox(
-                    width: 138,
+                    width: 148,
                     child: GestureDetector(
                       onTap: () => _openItem(item),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          MusicArtwork(
-                            url: item.thumbnailUrl,
-                            size: 138,
-                            radius: 20,
+                          Stack(
+                            children: [
+                              MusicArtwork(
+                                url: item.thumbnailUrl,
+                                size: 148,
+                                radius: 20,
+                              ),
+                              Positioned(
+                                right: 8,
+                                bottom: 8,
+                                child: Container(
+                                  width: 30,
+                                  height: 30,
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.54),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(
+                                    item.track != null
+                                        ? Icons.play_arrow_rounded
+                                        : Icons.album_rounded,
+                                    color: Colors.white,
+                                    size: 17,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 8),
                           Text(
@@ -684,7 +682,7 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
                 },
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 18),
           ],
         ],
       ),
@@ -1200,6 +1198,148 @@ class _ShelfHeader extends StatelessWidget {
               child: const Text('See all'),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _MoodGenreImageCard extends StatelessWidget {
+  final MoodGenreTile tile;
+  final VoidCallback onTap;
+
+  const _MoodGenreImageCard({
+    required this.tile,
+    required this.onTap,
+  });
+
+  Color _baseColor() {
+    if (tile.stripeColor != 0 && tile.stripeColor != 0xFF3E8BFF) {
+      return Color(tile.stripeColor).withValues(alpha: 1.0);
+    }
+    const palette = [
+      Color(0xFFCC6A55),
+      Color(0xFFC07A92),
+      Color(0xFF9C8AC0),
+      Color(0xFF8090C8),
+      Color(0xFFD0A060),
+      Color(0xFF6A88B0),
+      Color(0xFF5A9A84),
+      Color(0xFFAA7258),
+    ];
+    return palette[tile.title.hashCode.abs() % palette.length];
+  }
+
+  /// BitChord's duotone matrix mapping luminance `[shadow -> highlight]` from the mood hue.
+  ColorFilter _duotoneFilter(Color base) {
+    final shadow = Color.lerp(base, Colors.black, 0.68)!;
+    final highlight = Color.lerp(base, Colors.white, 0.32)!;
+    List<double> ch(double from, double to) {
+      final span = to - from;
+      return [span * 0.299, span * 0.587, span * 0.114, 0.0, from * 255.0];
+    }
+    return ColorFilter.matrix([
+      ...ch(shadow.r, highlight.r),
+      ...ch(shadow.g, highlight.g),
+      ...ch(shadow.b, highlight.b),
+      0, 0, 0, 1, 0,
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final base = _baseColor();
+    final stripe = Color.lerp(base, Colors.black, 0.10)!;
+    final thumb = tile.thumbnailUrl;
+
+    return GestureDetector(
+      onTap: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: Container(
+          color: stripe,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Right 86% holds the category's real artwork with duotone tint (matches BitChord)
+              Positioned(
+                top: 0,
+                bottom: 0,
+                right: 0,
+                left: 16,
+                child: ColorFiltered(
+                  colorFilter: _duotoneFilter(base),
+                  child: (thumb != null && thumb.isNotEmpty)
+                      ? Image.network(
+                          thumb,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [stripe, Color.lerp(base, Colors.black, 0.55)!],
+                              ),
+                            ),
+                          ),
+                        )
+                      : Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [
+                                Color.lerp(base, Colors.white, 0.12)!,
+                                Color.lerp(base, Colors.black, 0.45)!,
+                              ],
+                            ),
+                          ),
+                        ),
+                ),
+              ),
+              // Subtle top scrim keeps white title readable over light mood shades
+              Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0.0, 0.65],
+                    colors: [
+                      Colors.black.withValues(alpha: 0.34),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+              // Left solid stripe accent
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Container(width: 16, color: stripe),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 12, 12, 10),
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: Text(
+                    tile.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 15.5,
+                      height: 1.18,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                      shadows: [
+                        Shadow(
+                          color: Color(0x55000000),
+                          blurRadius: 6,
+                          offset: Offset(0, 1),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

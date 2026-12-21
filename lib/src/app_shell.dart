@@ -264,55 +264,59 @@ class _AppShellState extends ConsumerState<AppShell>
 
     return Scaffold(
       backgroundColor: rx.bg,
-      body: PageView(
-        controller: _pageController,
-        onPageChanged: (idx) {
-          if (!_isAnimatingTab && idx != _selectedIndex && mounted) {
-            setState(() => _selectedIndex = idx);
-          }
-        },
+      body: Stack(
         children: [
-          _KeepAlivePage(
-            child: HomeScreen(
-              onOpenSettings: () => _selectTab(5),
-            ),
+          PageView(
+            controller: _pageController,
+            onPageChanged: (idx) {
+              if (!_isAnimatingTab && idx != _selectedIndex && mounted) {
+                setState(() => _selectedIndex = idx);
+              }
+            },
+            children: [
+              _KeepAlivePage(
+                child: HomeScreen(
+                  onOpenSettings: () => _selectTab(5),
+                ),
+              ),
+              const _KeepAlivePage(child: BlogsScreen()),
+              const _KeepAlivePage(child: MusicTabScreen()),
+              _KeepAlivePage(
+                child: StatusScreen(onOpenSftpForHost: _openSftpForHost),
+              ),
+              _KeepAlivePage(
+                child: FilesHubScreen(
+                  sftpPrefillHost: _sftpPrefillHost,
+                  sftpPrefillLabel: _sftpPrefillLabel,
+                  onPrefillConsumed: () {
+                    if (_sftpPrefillHost != null) {
+                      setState(() {
+                        _sftpPrefillHost = null;
+                        _sftpPrefillLabel = null;
+                      });
+                    }
+                  },
+                  onUploadLocalToCloud: _uploadLocalNodeToCloud,
+                ),
+              ),
+              const _KeepAlivePage(child: SettingsScreen()),
+            ],
           ),
-          const _KeepAlivePage(child: BlogsScreen()),
-          const _KeepAlivePage(child: MusicTabScreen()),
-          _KeepAlivePage(
-            child: StatusScreen(onOpenSftpForHost: _openSftpForHost),
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: MusicMiniPlayer(),
           ),
-          _KeepAlivePage(
-            child: FilesHubScreen(
-              sftpPrefillHost: _sftpPrefillHost,
-              sftpPrefillLabel: _sftpPrefillLabel,
-              onPrefillConsumed: () {
-                if (_sftpPrefillHost != null) {
-                  setState(() {
-                    _sftpPrefillHost = null;
-                    _sftpPrefillLabel = null;
-                  });
-                }
-              },
-              onUploadLocalToCloud: _uploadLocalNodeToCloud,
-            ),
-          ),
-          const _KeepAlivePage(child: SettingsScreen()),
         ],
       ),
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const MusicMiniPlayer(),
-          _FloatingShellNavBar(
-            selectedIndex: _selectedIndex,
-            onSelect: _selectTab,
-            statusDotColor: statusDotColor,
-            activeTransfers: activeTransfers,
-            sftpConnected: sftpConnected,
-            musicPlaying: musicPlaying,
-          ),
-        ],
+      bottomNavigationBar: _FloatingShellNavBar(
+        selectedIndex: _selectedIndex,
+        onSelect: _selectTab,
+        statusDotColor: statusDotColor,
+        activeTransfers: activeTransfers,
+        sftpConnected: sftpConnected,
+        musicPlaying: musicPlaying,
       ),
     );
   }

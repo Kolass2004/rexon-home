@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
@@ -77,127 +78,222 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
     final lib = ref.watch(musicLibraryProvider);
     final playerState = ref.watch(musicPlayerProvider);
     final account = lib.activeAccount;
+    final currentTrack = playerState.currentTrack;
+    final hasArtAppBar = currentTrack != null &&
+        (currentTrack.highResThumbnailUrl ?? '').isNotEmpty;
+    final topPad = MediaQuery.of(context).padding.top;
+    final artUrl = currentTrack != null
+        ? artworkAt(currentTrack.highResThumbnailUrl, px: 544)
+        : null;
+    final titleColor = hasArtAppBar ? Colors.white : rx.textPrimary;
 
     return Scaffold(
       backgroundColor: rx.bg,
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            // One UI Top Header
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 16, 10),
-              child: Row(
-                children: [
-                  Text(
-                    'Music',
-                    style: TextStyle(
-                      fontSize: 30,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -0.6,
-                      color: rx.textPrimary,
+      body: Column(
+        children: [
+          // Blurred currently playing album-art AppBar
+          Stack(
+            children: [
+              if (hasArtAppBar && artUrl != null)
+                Positioned.fill(
+                  child: ClipRect(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 420),
+                          child: Transform.scale(
+                            key: ValueKey(artUrl),
+                            scale: 1.28,
+                            child: ImageFiltered(
+                              imageFilter: ImageFilter.blur(
+                                sigmaX: 34,
+                                sigmaY: 34,
+                              ),
+                              child: Image.network(
+                                artUrl,
+                                fit: BoxFit.cover,
+                                width: double.infinity,
+                                height: double.infinity,
+                                errorBuilder: (_, _, _) =>
+                                    const SizedBox.shrink(),
+                              ),
+                            ),
+                          ),
+                        ),
+                        // Scrim for sharp header legibility + soft fade into page bg
+                        Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0.0, 0.72, 1.0],
+                              colors: [
+                                Colors.black.withValues(alpha: 0.42),
+                                Colors.black.withValues(alpha: 0.28),
+                                rx.bg,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  const Spacer(),
-                  IconButton(
-                    tooltip: 'Search music',
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const MusicSearchScreen(),
+                ),
+              Padding(
+                padding: EdgeInsets.only(top: topPad),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 16, 10),
+                      child: Row(
+                        children: [
+                          Text(
+                            'Music',
+                            style: TextStyle(
+                              fontSize: 30,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.6,
+                              color: titleColor,
+                            ),
+                          ),
+                          const Spacer(),
+                          IconButton(
+                            tooltip: 'Search music',
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const MusicSearchScreen(),
+                              ),
+                            ),
+                            icon: Icon(
+                              Icons.search_rounded,
+                              size: 25,
+                              color: titleColor,
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Equalizer & audio settings',
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) =>
+                                    const MusicSettingsEqualizerScreen(),
+                              ),
+                            ),
+                            icon: Icon(
+                              Icons.equalizer_rounded,
+                              size: 24,
+                              color: playerState.settings.eqEnabled
+                                  ? (hasArtAppBar
+                                      ? Colors.lightBlueAccent
+                                      : rx.accent)
+                                  : titleColor,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          GestureDetector(
+                            onTap: () => showMusicAccountSheet(context, ref),
+                            child: Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: hasArtAppBar
+                                      ? Colors.white.withValues(alpha: 0.72)
+                                      : (account != null
+                                          ? rx.accent
+                                          : rx.border),
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: MusicArtwork(
+                                url: account?.avatarUrl,
+                                size: 32,
+                                circular: true,
+                                fallbackIcon: Icons.person_outline_rounded,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    icon: const Icon(Icons.search_rounded, size: 25),
-                  ),
-                  IconButton(
-                    tooltip: 'Equalizer & audio settings',
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const MusicSettingsEqualizerScreen(),
-                      ),
-                    ),
-                    icon: Icon(
-                      Icons.equalizer_rounded,
-                      size: 24,
-                      color: playerState.settings.eqEnabled
-                          ? rx.accent
-                          : rx.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  GestureDetector(
-                    onTap: () => showMusicAccountSheet(context, ref),
-                    child: Container(
-                      padding: const EdgeInsets.all(2),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: account != null ? rx.accent : rx.border,
-                          width: 1.5,
+
+                    // Segmented Section Pills (frosted glass when album art is active)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+                          child: Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: hasArtAppBar
+                                  ? Colors.white.withValues(alpha: 0.22)
+                                  : rx.surface,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: hasArtAppBar
+                                    ? Colors.white.withValues(alpha: 0.34)
+                                    : rx.border,
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                _SectionPill(
+                                  label: 'Home',
+                                  icon: Icons.home_rounded,
+                                  selected: _section == _MusicSection.home,
+                                  onDarkFrost: hasArtAppBar,
+                                  onTap: () => setState(
+                                      () => _section = _MusicSection.home),
+                                ),
+                                _SectionPill(
+                                  label: 'Explore',
+                                  icon: Icons.explore_rounded,
+                                  selected: _section == _MusicSection.explore,
+                                  onDarkFrost: hasArtAppBar,
+                                  onTap: () => setState(
+                                      () => _section = _MusicSection.explore),
+                                ),
+                                _SectionPill(
+                                  label: 'Library',
+                                  icon: Icons.library_music_rounded,
+                                  selected: _section == _MusicSection.library,
+                                  onDarkFrost: hasArtAppBar,
+                                  onTap: () => setState(
+                                      () => _section = _MusicSection.library),
+                                ),
+                                _SectionPill(
+                                  label: 'History',
+                                  icon: Icons.history_rounded,
+                                  selected: _section == _MusicSection.history,
+                                  onDarkFrost: hasArtAppBar,
+                                  onTap: () => setState(
+                                      () => _section = _MusicSection.history),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                      child: MusicArtwork(
-                        url: account?.avatarUrl,
-                        size: 32,
-                        circular: true,
-                        fallbackIcon: Icons.person_outline_rounded,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // One UI Segmented Section Pills
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: rx.surface,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: rx.border, width: 0.7),
-                ),
-                child: Row(
-                  children: [
-                    _SectionPill(
-                      label: 'Home',
-                      icon: Icons.home_rounded,
-                      selected: _section == _MusicSection.home,
-                      onTap: () => setState(() => _section = _MusicSection.home),
-                    ),
-                    _SectionPill(
-                      label: 'Explore',
-                      icon: Icons.explore_rounded,
-                      selected: _section == _MusicSection.explore,
-                      onTap: () => setState(() => _section = _MusicSection.explore),
-                    ),
-                    _SectionPill(
-                      label: 'Library',
-                      icon: Icons.library_music_rounded,
-                      selected: _section == _MusicSection.library,
-                      onTap: () => setState(() => _section = _MusicSection.library),
-                    ),
-                    _SectionPill(
-                      label: 'History',
-                      icon: Icons.history_rounded,
-                      selected: _section == _MusicSection.history,
-                      onTap: () => setState(() => _section = _MusicSection.history),
                     ),
                   ],
                 ),
               ),
-            ),
+            ],
+          ),
 
-            Expanded(
-              child: switch (_section) {
-                _MusicSection.home => _buildHomeTab(rx, lib),
-                _MusicSection.explore => _buildExploreTab(rx, lib),
-                _MusicSection.library => _buildLibraryTab(rx, lib),
-                _MusicSection.history => _buildHistoryTab(rx, lib, playerState),
-              },
-            ),
-          ],
-        ),
+          Expanded(
+            child: switch (_section) {
+              _MusicSection.home => _buildHomeTab(rx, lib),
+              _MusicSection.explore => _buildExploreTab(rx, lib),
+              _MusicSection.library => _buildLibraryTab(rx, lib),
+              _MusicSection.history => _buildHistoryTab(rx, lib, playerState),
+            },
+          ),
+        ],
       ),
     );
   }
@@ -997,18 +1093,26 @@ class _SectionPill extends StatelessWidget {
   final String label;
   final IconData icon;
   final bool selected;
+  final bool onDarkFrost;
   final VoidCallback onTap;
 
   const _SectionPill({
     required this.label,
     required this.icon,
     required this.selected,
+    this.onDarkFrost = false,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final rx = context.rx;
+    final selectedBg = onDarkFrost ? Colors.white : rx.accent;
+    final selectedFg = onDarkFrost ? const Color(0xFF111827) : rx.onAccent;
+    final unselectedFg = onDarkFrost
+        ? Colors.white.withValues(alpha: 0.92)
+        : rx.textSecondary;
+
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
@@ -1016,7 +1120,7 @@ class _SectionPill extends StatelessWidget {
           duration: const Duration(milliseconds: 160),
           padding: const EdgeInsets.symmetric(vertical: 8),
           decoration: BoxDecoration(
-            color: selected ? rx.accent : Colors.transparent,
+            color: selected ? selectedBg : Colors.transparent,
             borderRadius: BorderRadius.circular(999),
           ),
           child: FittedBox(
@@ -1027,7 +1131,7 @@ class _SectionPill extends StatelessWidget {
                 Icon(
                   icon,
                   size: 16,
-                  color: selected ? rx.onAccent : rx.textSecondary,
+                  color: selected ? selectedFg : unselectedFg,
                 ),
                 const SizedBox(width: 5),
                 Text(
@@ -1037,7 +1141,7 @@ class _SectionPill extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
-                    color: selected ? rx.onAccent : rx.textSecondary,
+                    color: selected ? selectedFg : unselectedFg,
                   ),
                 ),
               ],

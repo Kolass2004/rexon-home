@@ -66,6 +66,10 @@ class RexonMusicAudioHandler extends BaseAudioHandler
 
   Timer? _fadeTimer;
   bool _explicitStop = false;
+  bool _eqHardwareEnabled = false;
+  bool _loudnessHardwareEnabled = false;
+  List<double> _currentEqGains = const [];
+  Future<void> _eqQueue = Future.value();
 
   RexonMusicAudioHandler._internal() {
     _equalizer = AndroidEqualizer();
@@ -210,14 +214,19 @@ class RexonMusicAudioHandler extends BaseAudioHandler
 
     if (normalizeAudio && stream.loudnessDb != null) {
       try {
-        await _loudness.setEnabled(true);
+        if (!_loudnessHardwareEnabled) {
+          await _loudness.setEnabled(true);
+          _loudnessHardwareEnabled = true;
+        }
         // Gentle ReplayGain-like loudness targeting around -14 LUFS (units in dB).
         final targetGainDb = ((-14.0 - stream.loudnessDb!) * 0.5).clamp(-6.0, 6.0);
         await _loudness.setTargetGain(targetGainDb);
       } catch (_) {}
-    } else {
+    } else if (_loudnessHardwareEnabled) {
       try {
-        await _loudness.setEnabled(false);
+        // Set 0.0 dB gain rather than calling AudioEffect.setEnabled(false) mid-session
+        // to avoid Android AudioEffect HAL teardown clicks on the speaker path.
+        await _loudness.setTargetGain(0.0);
       } catch (_) {}
     }
 
@@ -257,17 +266,83 @@ class RexonMusicAudioHandler extends BaseAudioHandler
     }
   }
 
-  Future<void> applyEqualizer(bool enabled, List<double> gainsDb) async {
+  /// Applies hardware EQ state cleanly without AudioFlinger EffectProxy speaker glitches.
+  /// On Android devices whose EqualizerBundle HAL pops/buzzes the speaker DAC on
+  /// `AudioEffect.setEnabled(false)`, turning EQ off smoothly ramps all band gains to
+  /// 0.0 dB (unity flat pass-through) instead of calling `setEnabled(false)` mid-session.
+  Future<void> applyEqualizer(bool enabled, List<double> gainsDb) {
+    final snapshot = List<double>.from(gainsDb);
+    final next = _eqQueue.then((_) => _applyEqualizerSerial(enabled, snapshot));
+    _eqQueue = next.catchError((_) {});
+    return next;
+  }
+
+  Future<void> _applyEqualizerSerial(bool enabled, List<double> gainsDb) async {
     try {
-      await _equalizer.setEnabled(enabled);
-      if (!enabled) return;
-      final params = await _equalizer.parameters;
-      final count = params.bands.length;
-      for (var i = 0; i < count; i++) {
-        final gain = i < gainsDb.length ? gainsDb[i] : 0.0;
-        final clamped = gain.clamp(params.minDecibels, params.maxDecibels);
-        await params.bands[i].setGain(clamped);
+      if (!enabled) {
+        if (!_eqHardwareEnabled) return;
+        // Ramp existing gains smoothly to 0.0 dB unity flat without calling
+        // _equalizer.setEnabled(false) so the HAL never performs an effect teardown pop.
+        final params = await _equalizer.parameters
+            .timeout(const Duration(milliseconds: 1000));
+        final count = params.bands.length;
+        final start = List<double>.generate(
+          count,
+          (i) => i < _currentEqGains.length ? _currentEqGains[i] : 0.0,
+        );
+        for (final scale in const [0.65, 0.35, 0.12, 0.0]) {
+          for (var i = 0; i < count; i++) {
+            final g = (start[i] * scale).clamp(params.minDecibels, params.maxDecibels);
+            await params.bands[i].setGain(g);
+          }
+          if (scale > 0.0) {
+            await Future<void>.delayed(const Duration(milliseconds: 12));
+          }
+        }
+        _currentEqGains = List<double>.filled(count, 0.0);
+        return;
       }
+
+      if (!_eqHardwareEnabled) {
+        await _equalizer.setEnabled(true);
+        _eqHardwareEnabled = true;
+      }
+
+      final params = await _equalizer.parameters
+          .timeout(const Duration(milliseconds: 1000));
+      final count = params.bands.length;
+      final target = List<double>.generate(count, (i) {
+        final raw = i < gainsDb.length ? gainsDb[i] : 0.0;
+        return raw.clamp(params.minDecibels, params.maxDecibels);
+      });
+      final start = List<double>.generate(
+        count,
+        (i) => i < _currentEqGains.length ? _currentEqGains[i] : 0.0,
+      );
+
+      final maxDelta = List<double>.generate(
+        count,
+        (i) => (target[i] - start[i]).abs(),
+      ).fold<double>(0.0, (a, b) => a > b ? a : b);
+
+      if (maxDelta > 1.5) {
+        // Glide between large preset jumps or Off->On transitions cleanly.
+        for (final t in const [0.35, 0.70, 1.0]) {
+          for (var i = 0; i < count; i++) {
+            final g = (start[i] + (target[i] - start[i]) * t)
+                .clamp(params.minDecibels, params.maxDecibels);
+            await params.bands[i].setGain(g);
+          }
+          if (t < 1.0) {
+            await Future<void>.delayed(const Duration(milliseconds: 12));
+          }
+        }
+      } else {
+        for (var i = 0; i < count; i++) {
+          await params.bands[i].setGain(target[i]);
+        }
+      }
+      _currentEqGains = target;
     } catch (_) {}
   }
 

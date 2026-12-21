@@ -5,6 +5,8 @@ import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
@@ -520,6 +522,18 @@ class MainActivity : AudioServiceFragmentActivity() {
                 runOnUiThread { result.success(tracks) }
               }
             }
+            "getAudioOutputInfo" -> {
+              result.success(readAudioOutputInfo())
+            }
+            "setMediaVolume" -> {
+              val level = (call.argument<Double>("volume") ?: 0.5).coerceIn(0.0, 1.0)
+              setDeviceMediaVolume(level)
+              result.success(readAudioOutputInfo())
+            }
+            "openMediaOutputPicker" -> {
+              openOutputDevicePicker()
+              result.success(true)
+            }
             else -> result.notImplemented()
           }
         }
@@ -910,6 +924,78 @@ class MainActivity : AudioServiceFragmentActivity() {
     } catch (_: Exception) {
       uri.lastPathSegment
     }
+  }
+
+  private fun readAudioOutputInfo(): Map<String, Any> {
+    return try {
+      val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+      val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+      val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+      val volume = (cur.toDouble() / maxVol.toDouble()).coerceIn(0.0, 1.0)
+      val fallbackPhone = "${Build.MODEL.takeIf { it.isNotBlank() } ?: "Phone"}"
+      var deviceName = fallbackPhone
+      var isExternal = false
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val outputs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val preferred =
+            outputs.firstOrNull {
+              it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                  it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                  it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                  it.type == AudioDeviceInfo.TYPE_HEARING_AID ||
+                  it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                  it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                  it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                  it.type == AudioDeviceInfo.TYPE_USB_DEVICE
+            }
+        if (preferred != null) {
+          isExternal = true
+          val label = preferred.productName?.toString()?.trim().orEmpty()
+          deviceName =
+              when {
+                label.isNotEmpty() &&
+                    !label.equals(Build.MODEL, ignoreCase = true) -> label
+                preferred.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    preferred.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    preferred.type == AudioDeviceInfo.TYPE_USB_HEADSET ->
+                  "Wired Headphones"
+                else -> "Bluetooth Audio"
+              }
+        }
+      }
+      mapOf(
+          "volume" to volume,
+          "deviceName" to deviceName,
+          "isExternal" to isExternal,
+      )
+    } catch (_: Exception) {
+      mapOf(
+          "volume" to 0.7,
+          "deviceName" to "Phone",
+          "isExternal" to false,
+      )
+    }
+  }
+
+  private fun setDeviceMediaVolume(fraction: Double) {
+    try {
+      val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+      val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+      val target = (fraction * maxVol).toInt().coerceIn(0, maxVol)
+      am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+    } catch (_: Exception) {}
+  }
+
+  private fun openOutputDevicePicker() {
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        startActivity(Intent("android.settings.panel.action.MEDIA_OUTPUT"))
+        return
+      }
+    } catch (_: Exception) {}
+    try {
+      startActivity(Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS))
+    } catch (_: Exception) {}
   }
 
   private fun cleanupStaleShareCache() {

@@ -289,6 +289,17 @@ class InnertubeClient {
     return parseMusicHomeFeed(json);
   }
 
+  /// Timed video captions used as a lyric fallback on uploaded tracks.
+  Future<Map<String, dynamic>> fetchTranscript(String videoId) async {
+    final idBytes = utf8.encode(videoId);
+    final proto = <int>[10, idBytes.length, ...idBytes];
+    return postMusic(
+      'get_transcript',
+      anonymous: true,
+      bodyExtras: {'params': base64.encode(proto)},
+    );
+  }
+
   Future<MusicHomeFeed> fetchHomeContinuation(String token) async {
     final json = await postMusic(
       'browse',

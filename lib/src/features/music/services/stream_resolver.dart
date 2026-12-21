@@ -4,6 +4,8 @@ import 'dart:math';
 import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:rexon_home/src/features/music/models/music_models.dart';
+import 'package:rexon_home/src/features/music/services/addon_client.dart';
+import 'package:rexon_home/src/features/music/services/jiosaavn_service.dart';
 import 'package:rexon_home/src/features/music/services/yt_music_auth_service.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart' as yt;
 
@@ -131,8 +133,17 @@ class MusicStreamProxy {
       _routes.remove(oldest);
       _lengths.remove(oldest);
     }
-    final ext = info.mimeType.contains('webm') ? 'webm' : 'm4a';
+    final ext = _extForMime(info.mimeType);
     return 'http://127.0.0.1:${server.port}/s/$token.$ext';
+  }
+
+  static String _extForMime(String mimeType) {
+    final m = mimeType.toLowerCase();
+    if (m.contains('flac')) return 'flac';
+    if (m.contains('wav')) return 'wav';
+    if (m.contains('webm') || m.contains('opus')) return 'webm';
+    if (m.contains('mpeg') || m.contains('mp3')) return 'mp3';
+    return 'm4a';
   }
 
   Future<void> _handleRequest(HttpRequest req) async {
@@ -417,11 +428,14 @@ class MusicStreamResolver {
     return dir;
   }
 
+  final JioSaavnService _jiosaavn = JioSaavnService();
+  final AddonClient _addonClient = AddonClient();
+
   static Future<File?> findDownloadedFile(String videoId) async {
     if (videoId.isEmpty) return null;
     try {
       final dir = await downloadsDir();
-      for (final ext in const ['m4a', 'webm', 'opus', 'mp3', 'ogg']) {
+      for (final ext in const ['flac', 'wav', 'm4a', 'webm', 'opus', 'mp3', 'ogg']) {
         final f = File('${dir.path}/$videoId.$ext');
         if (await f.exists() && await f.length() > 1024) return f;
       }
@@ -431,20 +445,37 @@ class MusicStreamResolver {
 
   Future<StreamResolutionInfo> resolve(
     MusicTrack track, {
-    int maxKbps = 9999,
+    MusicAudioQuality quality = MusicAudioQuality.lossless,
+    int? maxKbps,
+    bool jiosaavnEnabled = true,
+    List<MusicAddonConfig> addons = const [],
     String? cookie,
     String? authUser,
     String? visitorData,
     Set<String> excludeClients = const {},
     bool preferOpus = false,
   }) async {
+    final effectiveMaxKbps = maxKbps ?? quality.maxKbps;
+
     if (track.localPath != null && await File(track.localPath!).exists()) {
+      final lower = track.localPath!.toLowerCase();
+      final isLosslessFile = lower.endsWith('.flac') ||
+          lower.endsWith('.wav') ||
+          lower.endsWith('.alac') ||
+          lower.endsWith('.aiff');
       return StreamResolutionInfo(
         videoId: track.id,
         url: Uri.file(track.localPath!).toString(),
-        mimeType: 'audio/local',
-        kbps: 320,
+        mimeType: lower.endsWith('.flac')
+            ? 'audio/flac'
+            : (lower.endsWith('.wav') ? 'audio/wav' : 'audio/local'),
+        kbps: isLosslessFile ? 1411 : 320,
         clientName: 'Local Storage',
+        sourceKind: MusicStreamSourceKind.local,
+        sourceLabel: 'Device',
+        isLossless: isLosslessFile,
+        sampleRateHz: isLosslessFile ? 44100 : null,
+        bitDepth: isLosslessFile ? 16 : null,
         isOffline: true,
         resolvedAtMs: DateTime.now().millisecondsSinceEpoch,
       );
@@ -452,12 +483,23 @@ class MusicStreamResolver {
 
     final downloaded = await findDownloadedFile(track.id);
     if (downloaded != null) {
+      final lower = downloaded.path.toLowerCase();
+      final isLosslessFile = lower.endsWith('.flac') || lower.endsWith('.wav');
       return StreamResolutionInfo(
         videoId: track.id,
         url: Uri.file(downloaded.path).toString(),
-        mimeType: downloaded.path.endsWith('.webm') ? 'audio/webm' : 'audio/mp4',
-        kbps: 256,
+        mimeType: lower.endsWith('.flac')
+            ? 'audio/flac'
+            : (lower.endsWith('.wav')
+                ? 'audio/wav'
+                : (lower.endsWith('.webm') ? 'audio/webm' : 'audio/mp4')),
+        kbps: isLosslessFile ? 1411 : 256,
         clientName: 'Offline Cache',
+        sourceKind: MusicStreamSourceKind.local,
+        sourceLabel: 'Downloaded',
+        isLossless: isLosslessFile,
+        sampleRateHz: isLosslessFile ? 44100 : null,
+        bitDepth: isLosslessFile ? 16 : null,
         isOffline: true,
         resolvedAtMs: DateTime.now().millisecondsSinceEpoch,
       );
@@ -468,8 +510,86 @@ class MusicStreamResolver {
     if (cached != null &&
         !excludeClients.contains(cached.clientName) &&
         (!preferOpus || cached.mimeType.contains('webm')) &&
+        (quality == MusicAudioQuality.lossless || !cached.isLossless) &&
+        cached.kbps <= effectiveMaxKbps + 24 &&
         nowMs - cached.resolvedAtMs < 40 * 60 * 1000) {
       return cached;
+    }
+
+    // 0a. Enabled Lossless Addon Servers (only when active ceiling permits addons -> Lossless)
+    if (quality.permitsAddons &&
+        addons.isNotEmpty &&
+        !excludeClients.contains('ADDON_ALL')) {
+      for (final addon in addons) {
+        if (!addon.enabled || addon.url.trim().isEmpty) continue;
+        final clientTag = 'ADDON:${addon.id}';
+        if (excludeClients.contains(clientTag)) continue;
+        try {
+          final res = await _addonClient
+              .resolveBestForTrack(addon, track, quality: quality)
+              .timeout(const Duration(seconds: 5));
+          if (res != null && res.url.isNotEmpty) {
+            final mime = switch (res.format) {
+              'flac' => 'audio/flac',
+              'wav' => 'audio/wav',
+              'alac' => 'audio/mp4',
+              'opus' => 'audio/webm',
+              _ => 'audio/mpeg',
+            };
+            final info = StreamResolutionInfo(
+              videoId: track.id,
+              url: res.url,
+              headers: res.headers,
+              kbps: res.bitrateKbps ?? (res.isLossless ? 1411 : 320),
+              mimeType: mime,
+              clientName: clientTag,
+              sourceKind: MusicStreamSourceKind.addon,
+              sourceLabel: res.addonLabel,
+              isLossless: res.isLossless,
+              sampleRateHz: res.sampleRateHz ?? (res.isLossless ? 44100 : null),
+              bitDepth: res.bitDepth ?? (res.isLossless ? 16 : null),
+              resolvedAtMs: nowMs,
+            );
+            _cache[track.id] = info;
+            return info;
+          }
+        } catch (_) {}
+      }
+    }
+
+    // 0b. JioSaavn high-bitrate 320kbps AAC (permitted for High & Lossless, just like BitChord)
+    if (jiosaavnEnabled &&
+        quality.permitsJioSaavn &&
+        !excludeClients.contains('JIOSAAVN') &&
+        !preferOpus &&
+        !track.id.startsWith('local_')) {
+      try {
+        final saavn = await _jiosaavn
+            .resolveBestForTrack(
+              track,
+              maxKbps: effectiveMaxKbps.clamp(160, 320),
+            )
+            .timeout(const Duration(seconds: 4));
+        if (saavn != null) {
+          final info = StreamResolutionInfo(
+            videoId: track.id,
+            url: saavn.url,
+            headers: const {
+              'User-Agent':
+                  'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
+            },
+            kbps: saavn.bitrateKbps,
+            mimeType: 'audio/mp4',
+            clientName: 'JIOSAAVN',
+            sourceKind: MusicStreamSourceKind.jiosaavn,
+            sourceLabel: 'JioSaavn',
+            isLossless: false,
+            resolvedAtMs: nowMs,
+          );
+          _cache[track.id] = info;
+          return info;
+        }
+      } catch (_) {}
     }
 
     final vd = await _ensureVisitorData(visitorData);
@@ -485,9 +605,9 @@ class MusicStreamResolver {
         final attempt = await _tryInnertubeClient(
           track.id,
           spec,
-          maxKbps: maxKbps,
+          maxKbps: effectiveMaxKbps,
           visitorData: vd,
-          preferOpus: preferOpus,
+          preferOpus: preferOpus || quality == MusicAudioQuality.medium,
         );
         if (attempt.info != null) {
           _cache[track.id] = attempt.info!;
@@ -504,11 +624,11 @@ class MusicStreamResolver {
           final attempt = await _tryInnertubeClient(
             track.id,
             spec,
-            maxKbps: maxKbps,
+            maxKbps: effectiveMaxKbps,
             visitorData: vd,
             cookie: cookie,
             authUser: authUser ?? '0',
-            preferOpus: preferOpus,
+            preferOpus: preferOpus || quality == MusicAudioQuality.medium,
           );
           if (attempt.info != null) {
             _cache[track.id] = attempt.info!;
@@ -531,7 +651,7 @@ class MusicStreamResolver {
           audioOnly.sort((a, b) =>
               (a.bitrate.bitsPerSecond ~/ 1000).compareTo(b.bitrate.bitsPerSecond ~/ 1000));
           final eligible = audioOnly
-              .where((s) => (s.bitrate.bitsPerSecond ~/ 1000) <= maxKbps)
+              .where((s) => (s.bitrate.bitsPerSecond ~/ 1000) <= effectiveMaxKbps)
               .toList();
           final ordered = eligible.isNotEmpty
               ? eligible.reversed.toList()
@@ -575,7 +695,9 @@ class MusicStreamResolver {
   /// Background pre-warmer: resolves upcoming track URLs without disturbing playback.
   Future<void> prefetch(
     MusicTrack track, {
-    int maxKbps = 9999,
+    MusicAudioQuality quality = MusicAudioQuality.lossless,
+    bool jiosaavnEnabled = true,
+    List<MusicAddonConfig> addons = const [],
     String? cookie,
     String? authUser,
     String? visitorData,
@@ -584,7 +706,9 @@ class MusicStreamResolver {
     try {
       await resolve(
         track,
-        maxKbps: maxKbps,
+        quality: quality,
+        jiosaavnEnabled: jiosaavnEnabled,
+        addons: addons,
         cookie: cookie,
         authUser: authUser,
         visitorData: visitorData,
@@ -787,18 +911,28 @@ class MusicStreamResolver {
       onProgress?.call(1.0);
       return existing;
     }
-    final info = await resolve(
-      track,
-      maxKbps: 9999,
-      cookie: cookie,
-      authUser: authUser,
-      visitorData: visitorData,
-    );
+    Future<StreamResolutionInfo> resolveForDownload(
+      MusicTrack track, {
+      MusicAudioQuality quality = MusicAudioQuality.lossless,
+      bool jiosaavnEnabled = true,
+      List<MusicAddonConfig> addons = const [],
+    }) =>
+        resolve(
+          track,
+          quality: quality,
+          jiosaavnEnabled: jiosaavnEnabled,
+          addons: addons,
+          cookie: cookie,
+          authUser: authUser,
+          visitorData: visitorData,
+        );
+
+    final info = await resolveForDownload(track);
     if (info.isOffline) {
       final path = Uri.parse(info.url).toFilePath();
       return File(path);
     }
-    final ext = info.mimeType.contains('webm') ? 'webm' : 'm4a';
+    final ext = MusicStreamProxy._extForMime(info.mimeType);
     final dir = await downloadsDir();
     final tmp = File('${dir.path}/${track.id}.$ext.part');
     final dest = File('${dir.path}/${track.id}.$ext');

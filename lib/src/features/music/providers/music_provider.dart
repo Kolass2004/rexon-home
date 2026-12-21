@@ -2,14 +2,18 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show NetworkInterface;
 import 'dart:math';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:just_audio/just_audio.dart' show ProcessingState;
 import 'package:rexon_home/src/features/music/models/music_models.dart';
+import 'package:rexon_home/src/features/music/services/addon_client.dart';
 import 'package:rexon_home/src/features/music/services/innertube_client.dart';
 import 'package:rexon_home/src/features/music/services/lyrics_service.dart';
 import 'package:rexon_home/src/features/music/services/music_audio_handler.dart';
 import 'package:rexon_home/src/features/music/services/stream_resolver.dart';
+
+final addonClientProvider = Provider<AddonClient>((ref) => AddonClient());
 
 final innertubeClientProvider = Provider<InnertubeClient>((ref) => InnertubeClient());
 
@@ -36,6 +40,7 @@ class MusicPlayerState {
   final StreamResolutionInfo? streamInfo;
   final LyricsResult? lyrics;
   final bool lyricsLoading;
+  final Map<MusicLyricsSource, LyricsProviderStatus> lyricsProviderStates;
   final DateTime? sleepTimerEndsAt;
   final bool sleepAfterCurrentTrack;
   final String? error;
@@ -43,6 +48,10 @@ class MusicPlayerState {
   final List<int> eqBandFrequenciesHz;
   final double eqMinDb;
   final double eqMaxDb;
+  final double deviceVolume;
+  final String outputDeviceName;
+  final bool outputIsExternal;
+  final bool loadingLossless;
   final List<PlayHistoryEntry> history;
   final Set<String> likedTrackIds;
 
@@ -59,6 +68,7 @@ class MusicPlayerState {
     this.streamInfo,
     this.lyrics,
     this.lyricsLoading = false,
+    this.lyricsProviderStates = const {},
     this.sleepTimerEndsAt,
     this.sleepAfterCurrentTrack = false,
     this.error,
@@ -66,6 +76,10 @@ class MusicPlayerState {
     this.eqBandFrequenciesHz = const [60, 230, 910, 3600, 14000],
     this.eqMinDb = -12,
     this.eqMaxDb = 12,
+    this.deviceVolume = 0.7,
+    this.outputDeviceName = 'Phone',
+    this.outputIsExternal = false,
+    this.loadingLossless = false,
     this.history = const [],
     this.likedTrackIds = const {},
   });
@@ -92,6 +106,7 @@ class MusicPlayerState {
     LyricsResult? lyrics,
     bool clearLyrics = false,
     bool? lyricsLoading,
+    Map<MusicLyricsSource, LyricsProviderStatus>? lyricsProviderStates,
     DateTime? sleepTimerEndsAt,
     bool clearSleepTimer = false,
     bool? sleepAfterCurrentTrack,
@@ -101,6 +116,10 @@ class MusicPlayerState {
     List<int>? eqBandFrequenciesHz,
     double? eqMinDb,
     double? eqMaxDb,
+    double? deviceVolume,
+    String? outputDeviceName,
+    bool? outputIsExternal,
+    bool? loadingLossless,
     List<PlayHistoryEntry>? history,
     Set<String>? likedTrackIds,
   }) {
@@ -117,6 +136,7 @@ class MusicPlayerState {
       streamInfo: clearStreamInfo ? null : (streamInfo ?? this.streamInfo),
       lyrics: clearLyrics ? null : (lyrics ?? this.lyrics),
       lyricsLoading: lyricsLoading ?? this.lyricsLoading,
+      lyricsProviderStates: lyricsProviderStates ?? this.lyricsProviderStates,
       sleepTimerEndsAt:
           clearSleepTimer ? null : (sleepTimerEndsAt ?? this.sleepTimerEndsAt),
       sleepAfterCurrentTrack:
@@ -126,6 +146,10 @@ class MusicPlayerState {
       eqBandFrequenciesHz: eqBandFrequenciesHz ?? this.eqBandFrequenciesHz,
       eqMinDb: eqMinDb ?? this.eqMinDb,
       eqMaxDb: eqMaxDb ?? this.eqMaxDb,
+      deviceVolume: deviceVolume ?? this.deviceVolume,
+      outputDeviceName: outputDeviceName ?? this.outputDeviceName,
+      outputIsExternal: outputIsExternal ?? this.outputIsExternal,
+      loadingLossless: loadingLossless ?? this.loadingLossless,
       history: history ?? this.history,
       likedTrackIds: likedTrackIds ?? this.likedTrackIds,
     );
@@ -134,6 +158,7 @@ class MusicPlayerState {
 
 class MusicController extends Notifier<MusicPlayerState> {
   static const _storage = FlutterSecureStorage();
+  static const _musicChannel = MethodChannel('rexon_home/music');
   static const _settingsKey = 'music_player_settings_v1';
   static const _historyKey = 'music_play_history_v1';
   static const _likesKey = 'music_liked_ids_v1';
@@ -186,6 +211,42 @@ class MusicController extends Notifier<MusicPlayerState> {
         history: history,
         likedTrackIds: likes,
       );
+      unawaited(refreshAudioDeviceInfo());
+    } catch (_) {}
+  }
+
+  Future<void> refreshAudioDeviceInfo() async {
+    try {
+      final res = await _musicChannel
+          .invokeMapMethod<String, dynamic>('getAudioOutputInfo');
+      if (res != null) {
+        state = state.copyWith(
+          deviceVolume: (res['volume'] as num?)?.toDouble() ?? state.deviceVolume,
+          outputDeviceName:
+              (res['deviceName'] as String?) ?? state.outputDeviceName,
+          outputIsExternal: (res['isExternal'] as bool?) ?? false,
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> setDeviceVolume(double volume) async {
+    final clamped = volume.clamp(0.0, 1.0);
+    state = state.copyWith(deviceVolume: clamped);
+    try {
+      await _musicChannel.invokeMethod<dynamic>(
+        'setMediaVolume',
+        {'volume': clamped},
+      );
+    } catch (_) {}
+    try {
+      await _handler?.player.setVolume(1.0);
+    } catch (_) {}
+  }
+
+  Future<void> openAudioOutputPicker() async {
+    try {
+      await _musicChannel.invokeMethod<dynamic>('openMediaOutputPicker');
     } catch (_) {}
   }
 
@@ -260,10 +321,10 @@ class MusicController extends Notifier<MusicPlayerState> {
     await h.applyEqualizer(updatedSettings.eqEnabled, updatedSettings.eqBandsDb);
   }
 
-  Future<int> _effectiveMaxKbps() async {
-    final wifiCap = state.settings.wifiMaxKbps;
-    final mobileCap = state.settings.mobileMaxKbps;
-    if (wifiCap == mobileCap) return wifiCap;
+  Future<MusicAudioQuality> _effectiveAudioQuality() async {
+    final wifiQ = state.settings.wifiQuality;
+    final cellQ = state.settings.cellularQuality;
+    if (wifiQ == cellQ) return wifiQ;
     try {
       final ifaces = await NetworkInterface.list(includeLoopback: false);
       final onWifiOrEth = ifaces.any((i) {
@@ -271,15 +332,15 @@ class MusicController extends Notifier<MusicPlayerState> {
         return (n.startsWith('wlan') || n.startsWith('eth') || n.startsWith('en')) &&
             i.addresses.isNotEmpty;
       });
-      if (onWifiOrEth) return wifiCap;
+      if (onWifiOrEth) return wifiQ;
       final onCell = ifaces.any((i) {
         final n = i.name.toLowerCase();
         return (n.startsWith('rmnet') || n.startsWith('ccmni') || n.startsWith('pdp')) &&
             i.addresses.isNotEmpty;
       });
-      if (onCell) return mobileCap;
+      if (onCell) return cellQ;
     } catch (_) {}
-    return wifiCap;
+    return wifiQ;
   }
 
   Future<void> playTrack(
@@ -420,13 +481,15 @@ class MusicController extends Notifier<MusicPlayerState> {
     state = state.copyWith(isBuffering: true, clearError: true);
     try {
       final h = await _ensureHandler();
-      final maxKbps = await _effectiveMaxKbps();
+      final quality = await _effectiveAudioQuality();
       final yt = ref.read(innertubeClientProvider);
       final resolver = ref.read(streamResolverProvider);
       resolver.invalidateTrack(track.id);
       final stream = await resolver.resolve(
         track,
-        maxKbps: maxKbps,
+        quality: quality,
+        jiosaavnEnabled: state.settings.jiosaavnEnabled,
+        addons: state.settings.addons,
         cookie: yt.currentCookie,
         authUser: yt.currentAuthUser,
         visitorData: yt.currentVisitorData,
@@ -434,11 +497,12 @@ class MusicController extends Notifier<MusicPlayerState> {
         preferOpus: attempt == 1 && !(state.streamInfo?.mimeType.contains('webm') ?? false),
       );
       if (epoch != _playEpoch) return;
-      final proxyUrl = await resolver.toPlayableProxyUrl(stream);
+      final useDirect = stream.isOffline || stream.sourceKind != MusicStreamSourceKind.youtube;
+      final proxyUrl = useDirect ? null : await resolver.toPlayableProxyUrl(stream);
       await h.loadAndPlay(
         track: track,
         stream: stream,
-        playbackUrlOverride: stream.isOffline ? null : proxyUrl,
+        playbackUrlOverride: proxyUrl,
         speed: state.settings.playbackSpeed,
         skipSilence: state.settings.skipSilence,
         fadeIn: false,
@@ -474,10 +538,12 @@ class MusicController extends Notifier<MusicPlayerState> {
     final nextTrack = state.queue[nextIdx];
     final yt = ref.read(innertubeClientProvider);
     unawaited(() async {
-      final maxKbps = await _effectiveMaxKbps();
+      final quality = await _effectiveAudioQuality();
       await ref.read(streamResolverProvider).prefetch(
             nextTrack,
-            maxKbps: maxKbps,
+            quality: quality,
+            jiosaavnEnabled: state.settings.jiosaavnEnabled,
+            addons: state.settings.addons,
             cookie: yt.currentCookie,
             authUser: yt.currentAuthUser,
             visitorData: yt.currentVisitorData,
@@ -492,9 +558,13 @@ class MusicController extends Notifier<MusicPlayerState> {
     _midPlayRecoveryCount = 0;
     final track = state.queue[index];
 
+    final expectLossless = state.settings.wifiQuality == MusicAudioQuality.lossless &&
+        state.settings.addons.any((a) => a.enabled);
+
     state = state.copyWith(
       currentIndex: index,
       isBuffering: true,
+      loadingLossless: expectLossless,
       clearError: true,
       clearLyrics: true,
       clearStreamInfo: true,
@@ -502,28 +572,32 @@ class MusicController extends Notifier<MusicPlayerState> {
     );
 
     unawaited(_loadLyricsFor(track, epoch));
+    unawaited(refreshAudioDeviceInfo());
 
     try {
       final h = await _ensureHandler();
-      final maxKbps = await _effectiveMaxKbps();
+      final quality = await _effectiveAudioQuality();
       final yt = ref.read(innertubeClientProvider);
       final resolver = ref.read(streamResolverProvider);
 
       StreamResolutionInfo stream = await resolver.resolve(
         track,
-        maxKbps: maxKbps,
+        quality: quality,
+        jiosaavnEnabled: state.settings.jiosaavnEnabled,
+        addons: state.settings.addons,
         cookie: yt.currentCookie,
         authUser: yt.currentAuthUser,
         visitorData: yt.currentVisitorData,
       );
       if (epoch != _playEpoch) return;
-      var proxyUrl = await resolver.toPlayableProxyUrl(stream);
+      var useDirect = stream.isOffline || stream.sourceKind != MusicStreamSourceKind.youtube;
+      var proxyUrl = useDirect ? null : await resolver.toPlayableProxyUrl(stream);
 
       try {
         await h.loadAndPlay(
           track: track,
           stream: stream,
-          playbackUrlOverride: stream.isOffline ? null : proxyUrl,
+          playbackUrlOverride: proxyUrl,
           speed: state.settings.playbackSpeed,
           skipSilence: state.settings.skipSilence,
           fadeIn: state.settings.crossfadeSeconds > 0,
@@ -535,18 +609,21 @@ class MusicController extends Notifier<MusicPlayerState> {
         resolver.invalidateTrack(track.id);
         stream = await resolver.resolve(
           track,
-          maxKbps: maxKbps,
+          quality: quality,
+          jiosaavnEnabled: state.settings.jiosaavnEnabled,
+          addons: state.settings.addons,
           cookie: yt.currentCookie,
           authUser: yt.currentAuthUser,
           visitorData: yt.currentVisitorData,
           excludeClients: {stream.clientName},
         );
         if (epoch != _playEpoch) return;
-        proxyUrl = await resolver.toPlayableProxyUrl(stream);
+        useDirect = stream.isOffline || stream.sourceKind != MusicStreamSourceKind.youtube;
+        proxyUrl = useDirect ? null : await resolver.toPlayableProxyUrl(stream);
         await h.loadAndPlay(
           track: track,
           stream: stream,
-          playbackUrlOverride: stream.isOffline ? null : proxyUrl,
+          playbackUrlOverride: proxyUrl,
           speed: state.settings.playbackSpeed,
           skipSilence: state.settings.skipSilence,
           fadeIn: state.settings.crossfadeSeconds > 0,
@@ -558,6 +635,7 @@ class MusicController extends Notifier<MusicPlayerState> {
       state = state.copyWith(
         streamInfo: stream,
         isBuffering: false,
+        loadingLossless: false,
         isPlaying: true,
       );
       unawaited(_syncEqualizerAfterLoad(h));
@@ -567,6 +645,7 @@ class MusicController extends Notifier<MusicPlayerState> {
       if (epoch != _playEpoch) return;
       state = state.copyWith(
         isBuffering: false,
+        loadingLossless: false,
         isPlaying: false,
         error: e.toString(),
       );
@@ -578,14 +657,85 @@ class MusicController extends Notifier<MusicPlayerState> {
   }
 
   Future<void> _loadLyricsFor(MusicTrack track, int epoch) async {
+    final svc = ref.read(musicLyricsServiceProvider);
+    final ordered = MusicLyricsSource.ordered(state.settings.lyricsSourceOrder);
+    final enabled = MusicLyricsSource.enabledSet(state.settings.enabledLyricsSources);
+    final known = svc.knownStatesForTrack(track.id);
+    if (epoch == _playEpoch) {
+      state = state.copyWith(
+        lyricsProviderStates: known,
+        lyricsLoading: !track.isLocal,
+      );
+    }
+
     try {
-      final res = await ref.read(musicLyricsServiceProvider).fetchLyrics(track);
+      final res = await svc.fetchLyrics(
+        track,
+        order: ordered,
+        enabledSources: enabled,
+        prioritizeSyllableSync: state.settings.prioritizeSyllableSync,
+        onSourceStarted: (src) {
+          if (epoch != _playEpoch) return;
+          final nextMap = Map<MusicLyricsSource, LyricsProviderStatus>.from(
+            state.lyricsProviderStates,
+          )..[src] = LyricsProviderStatus.fetching;
+          state = state.copyWith(lyricsProviderStates: nextMap);
+        },
+        onSourceResult: (src, result) {
+          if (epoch != _playEpoch) return;
+          final nextMap = Map<MusicLyricsSource, LyricsProviderStatus>.from(
+            state.lyricsProviderStates,
+          )..[src] = result != null
+              ? LyricsProviderStatus.found
+              : LyricsProviderStatus.notFound;
+          state = state.copyWith(lyricsProviderStates: nextMap);
+        },
+      );
       if (epoch != _playEpoch) return;
       state = state.copyWith(lyrics: res, lyricsLoading: false);
     } catch (_) {
       if (epoch != _playEpoch) return;
       state = state.copyWith(lyricsLoading: false);
     }
+  }
+
+  /// Switches the active track's lyrics to a specific provider selected by the user.
+  Future<bool> selectLyricsProvider(MusicLyricsSource source) async {
+    final track = state.currentTrack;
+    if (track == null) return false;
+    final epoch = _playEpoch;
+    final svc = ref.read(musicLyricsServiceProvider);
+
+    final cached = svc.cachedResultFor(track.id, source);
+    if (cached != null) {
+      state = state.copyWith(lyrics: cached, lyricsLoading: false);
+      return true;
+    }
+
+    final fetchingMap = Map<MusicLyricsSource, LyricsProviderStatus>.from(
+      state.lyricsProviderStates,
+    )..[source] = LyricsProviderStatus.fetching;
+    state = state.copyWith(lyricsProviderStates: fetchingMap);
+
+    final fetched = await svc.fetchFromSource(track, source);
+    if (epoch != _playEpoch) return false;
+
+    final updatedMap = Map<MusicLyricsSource, LyricsProviderStatus>.from(
+      state.lyricsProviderStates,
+    )..[source] = fetched != null
+        ? LyricsProviderStatus.found
+        : LyricsProviderStatus.notFound;
+
+    if (fetched != null) {
+      state = state.copyWith(
+        lyrics: fetched,
+        lyricsLoading: false,
+        lyricsProviderStates: updatedMap,
+      );
+      return true;
+    }
+    state = state.copyWith(lyricsProviderStates: updatedMap);
+    return false;
   }
 
   void _recordPlayHistory(MusicTrack track) {
@@ -762,14 +912,136 @@ class MusicController extends Notifier<MusicPlayerState> {
     await _updateSettings(state.settings.copyWith(normalizeAudio: enabled));
   }
 
-  Future<void> setWifiMaxKbps(int kbps) async {
-    await _updateSettings(state.settings.copyWith(wifiMaxKbps: kbps));
+  Future<void> setWifiQuality(MusicAudioQuality quality) async {
+    await _updateSettings(state.settings.copyWith(wifiQuality: quality));
     ref.read(streamResolverProvider).clearCache();
   }
 
-  Future<void> setMobileMaxKbps(int kbps) async {
-    await _updateSettings(state.settings.copyWith(mobileMaxKbps: kbps));
+  Future<void> setCellularQuality(MusicAudioQuality quality) async {
+    await _updateSettings(state.settings.copyWith(cellularQuality: quality));
     ref.read(streamResolverProvider).clearCache();
+  }
+
+  Future<void> setWifiMaxKbps(int kbps) =>
+      setWifiQuality(MusicAudioQuality.fromNameOrKbps(null, kbps));
+
+  Future<void> setMobileMaxKbps(int kbps) =>
+      setCellularQuality(MusicAudioQuality.fromNameOrKbps(null, kbps));
+
+  Future<void> setJioSaavnEnabled(bool enabled) async {
+    await _updateSettings(state.settings.copyWith(jiosaavnEnabled: enabled));
+    ref.read(streamResolverProvider).clearCache();
+  }
+
+  Future<void> toggleAutoplay() async {
+    final nextVal = !state.settings.autoplayEnabled;
+    await _updateSettings(state.settings.copyWith(autoplayEnabled: nextVal));
+    if (nextVal && state.currentTrack != null && state.queue.length <= state.currentIndex + 2) {
+      unawaited(_appendRadioTracks(state.currentTrack!));
+    }
+  }
+
+  Future<void> toggleAutomix() async {
+    final nextVal = !state.settings.automixEnabled;
+    await _updateSettings(
+      state.settings.copyWith(
+        automixEnabled: nextVal,
+        crossfadeSeconds: nextVal
+            ? (state.settings.crossfadeSeconds == 0 ? 4 : state.settings.crossfadeSeconds)
+            : 0,
+      ),
+    );
+  }
+
+  Future<String?> addAddonByUrl(String rawUrl) async {
+    final base = AddonClient.normalizeBaseUrl(rawUrl);
+    if (base.isEmpty) return 'Enter a valid addon URL';
+    try {
+      final manifest = await ref.read(addonClientProvider).fetchManifest(base);
+      final existing = List<MusicAddonConfig>.from(state.settings.addons);
+      final idx = existing.indexWhere((a) => AddonClient.normalizeBaseUrl(a.url) == base);
+      final config = MusicAddonConfig(
+        id: idx >= 0 ? existing[idx].id : 'addon_${DateTime.now().millisecondsSinceEpoch}',
+        url: base,
+        label: manifest.name,
+        enabled: true,
+        supportsLossless: manifest.lossless,
+      );
+      if (idx >= 0) {
+        existing[idx] = config;
+      } else {
+        existing.add(config);
+      }
+      await _updateSettings(state.settings.copyWith(addons: existing));
+      ref.read(streamResolverProvider).clearCache();
+      return null;
+    } catch (e) {
+      return 'Could not reach addon manifest: $e';
+    }
+  }
+
+  Future<void> toggleAddon(String id) async {
+    final updated = state.settings.addons
+        .map((a) => a.id == id ? a.copyWith(enabled: !a.enabled) : a)
+        .toList();
+    await _updateSettings(state.settings.copyWith(addons: updated));
+    ref.read(streamResolverProvider).clearCache();
+  }
+
+  Future<void> removeAddon(String id) async {
+    final updated = state.settings.addons.where((a) => a.id != id).toList();
+    await _updateSettings(state.settings.copyWith(addons: updated));
+    ref.read(streamResolverProvider).clearCache();
+  }
+
+  Future<void> setLyricsSourceOrder(List<MusicLyricsSource> order) async {
+    await _updateSettings(
+      state.settings.copyWith(
+        lyricsSourceOrder: order.map((s) => s.name).toList(),
+      ),
+    );
+    _reloadCurrentTrackLyrics();
+  }
+
+  Future<void> toggleLyricsSource(MusicLyricsSource source) async {
+    final current = MusicLyricsSource.enabledSet(state.settings.enabledLyricsSources);
+    final next = Set<MusicLyricsSource>.from(current);
+    if (next.contains(source)) {
+      if (next.length <= 1) return;
+      next.remove(source);
+    } else {
+      next.add(source);
+    }
+    await _updateSettings(
+      state.settings.copyWith(
+        enabledLyricsSources: next.map((s) => s.name).toSet(),
+      ),
+    );
+    _reloadCurrentTrackLyrics();
+  }
+
+  Future<void> setPrioritizeSyllableSync(bool enabled) async {
+    await _updateSettings(
+      state.settings.copyWith(prioritizeSyllableSync: enabled),
+    );
+    _reloadCurrentTrackLyrics();
+  }
+
+  Future<void> resetLyricsSourceSettings() async {
+    await _updateSettings(
+      state.settings.copyWith(
+        lyricsSourceOrder: MusicLyricsSource.defaultOrderIds,
+        enabledLyricsSources: MusicLyricsSource.defaultEnabledIds,
+        prioritizeSyllableSync: false,
+      ),
+    );
+    _reloadCurrentTrackLyrics();
+  }
+
+  void _reloadCurrentTrackLyrics() {
+    final track = state.currentTrack;
+    if (track == null || track.isLocal) return;
+    unawaited(_loadLyricsFor(track, _playEpoch));
   }
 
   Future<void> setEqualizerEnabled(bool enabled) async {

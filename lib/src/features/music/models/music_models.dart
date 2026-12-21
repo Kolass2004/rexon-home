@@ -565,18 +565,269 @@ class LyricLine {
   });
 }
 
+enum LyricsProviderStatus { notFetched, fetching, found, notFound }
+
+/// All lyric databases supported by Rexon Music, ordered in BitChord's default
+/// priority sequence. Persisted by [name] in settings.
+enum MusicLyricsSource {
+  lrcRed(
+    label: 'lrc.red',
+    detail: 'Apple timings by recording, syllable by syllable',
+    wordSynced: true,
+  ),
+  biniLyrics(
+    label: 'BiniLyrics',
+    detail: 'Apple Music timings matched on the recording itself (ISRC)',
+    wordSynced: true,
+  ),
+  betterLyrics(
+    label: 'BetterLyrics',
+    detail: 'Apple Music timings, word by word',
+    wordSynced: true,
+  ),
+  betterLyricsPortato(
+    label: 'BetterLyrics Portato',
+    detail: 'QQ Music karaoke timings through BetterLyrics',
+    wordSynced: true,
+  ),
+  lyricsPlus(
+    label: 'LyricsPlus',
+    detail: 'Syllable by syllable on community mirrors',
+    wordSynced: true,
+  ),
+  simpMusic(
+    label: 'SimpMusic',
+    detail: 'Matched on the exact video ID',
+    wordSynced: true,
+  ),
+  unison(
+    label: 'Unison',
+    detail: 'Community-contributed lyrics for rare & indie tracks',
+    wordSynced: true,
+  ),
+  youtubeTranscript(
+    label: 'YouTube captions',
+    detail: 'Timed captions matched to the exact playing video',
+    wordSynced: false,
+  ),
+  youtubeMusic(
+    label: 'YouTube Music',
+    detail: 'Timed or plain lyrics from the playing track',
+    wordSynced: false,
+  ),
+  kugou(
+    label: 'KuGou',
+    detail: 'Whole lines, strong outside the English catalogue',
+    wordSynced: false,
+  ),
+  lrclib(
+    label: 'LRCLIB',
+    detail: 'Whole lines, fast and reliable community archive',
+    wordSynced: false,
+  ),
+  genius(
+    label: 'Genius',
+    detail: 'Plain-text web fallback with massive catalogue',
+    wordSynced: false,
+  );
+
+  final String label;
+  final String detail;
+  final bool wordSynced;
+
+  const MusicLyricsSource({
+    required this.label,
+    required this.detail,
+    required this.wordSynced,
+  });
+
+  static List<String> get defaultOrderIds =>
+      values.map((s) => s.name).toList(growable: false);
+
+  static Set<String> get defaultEnabledIds =>
+      values.map((s) => s.name).toSet();
+
+  static MusicLyricsSource? fromName(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    for (final v in values) {
+      if (v.name == raw) return v;
+    }
+    return null;
+  }
+
+  /// Resolves a saved priority list so newly added sources land cleanly in
+  /// default priority order without disturbing saved choices.
+  static List<MusicLyricsSource> ordered(List<String> savedNames) {
+    final result = <MusicLyricsSource>[];
+    for (final n in savedNames) {
+      final parsed = fromName(n);
+      if (parsed != null && !result.contains(parsed)) {
+        result.add(parsed);
+      }
+    }
+    for (final s in values) {
+      if (!result.contains(s)) {
+        result.add(s);
+      }
+    }
+    return result;
+  }
+
+  static Set<MusicLyricsSource> enabledSet(Set<String> savedNames) {
+    final out = savedNames
+        .map(fromName)
+        .whereType<MusicLyricsSource>()
+        .toSet();
+    return out.isEmpty ? values.toSet() : out;
+  }
+}
+
 class LyricsResult {
   final String source;
+  final MusicLyricsSource? sourceType;
   final List<LyricLine> lines;
   final bool isSynced;
 
   const LyricsResult({
     required this.source,
+    this.sourceType,
     required this.lines,
     this.isSynced = false,
   });
 
   bool get hasWordTiming => lines.any((l) => l.words.isNotEmpty);
+}
+
+enum MusicStreamSourceKind { youtube, jiosaavn, addon, local }
+
+enum MusicAudioQuality {
+  low(
+    label: 'Low',
+    detail: '~64 kbps · smallest download',
+    hourly: '29 MB/hr',
+    maxKbps: 96,
+    permitsJioSaavn: false,
+    permitsAddons: false,
+  ),
+  medium(
+    label: 'Medium',
+    detail: 'Best available · ~171 kbps Opus',
+    hourly: '77 MB/hr',
+    maxKbps: 192,
+    permitsJioSaavn: false,
+    permitsAddons: false,
+  ),
+  high(
+    label: 'High',
+    detail: 'JioSaavn up to 320kbps, YouTube fallback',
+    hourly: '144 MB/hr',
+    maxKbps: 320,
+    permitsJioSaavn: true,
+    permitsAddons: false,
+  ),
+  lossless(
+    label: 'Lossless',
+    detail: 'Your addons + JioSaavn, bit-exact where available',
+    hourly: '300+ MB/hr',
+    maxKbps: 9999,
+    permitsJioSaavn: true,
+    permitsAddons: true,
+  );
+
+  final String label;
+  final String detail;
+  final String hourly;
+  final int maxKbps;
+  final bool permitsJioSaavn;
+  final bool permitsAddons;
+
+  const MusicAudioQuality({
+    required this.label,
+    required this.detail,
+    required this.hourly,
+    required this.maxKbps,
+    required this.permitsJioSaavn,
+    required this.permitsAddons,
+  });
+
+  String get hourlyDetail => '$detail · $hourly';
+
+  static MusicAudioQuality fromNameOrKbps(String? name, int? legacyKbps) {
+    if (name != null) {
+      for (final v in values) {
+        if (v.name == name) return v;
+      }
+    }
+    if (legacyKbps != null) {
+      if (legacyKbps >= 9000) return MusicAudioQuality.lossless;
+      if (legacyKbps >= 256) return MusicAudioQuality.high;
+      if (legacyKbps >= 128) return MusicAudioQuality.medium;
+      return MusicAudioQuality.low;
+    }
+    return MusicAudioQuality.lossless;
+  }
+}
+
+class MusicAddonConfig {
+  final String id;
+  final String url;
+  final String label;
+  final bool enabled;
+  final bool checkValidLossless;
+  final bool supportsLossless;
+
+  const MusicAddonConfig({
+    required this.id,
+    required this.url,
+    this.label = '',
+    this.enabled = true,
+    this.checkValidLossless = true,
+    this.supportsLossless = true,
+  });
+
+  String get displayLabel {
+    final trimmed = label.trim();
+    if (trimmed.isNotEmpty) return trimmed;
+    final host = Uri.tryParse(url)?.host.replaceFirst('www.', '') ?? '';
+    return host.isNotEmpty ? host : url;
+  }
+
+  MusicAddonConfig copyWith({
+    String? id,
+    String? url,
+    String? label,
+    bool? enabled,
+    bool? checkValidLossless,
+    bool? supportsLossless,
+  }) {
+    return MusicAddonConfig(
+      id: id ?? this.id,
+      url: url ?? this.url,
+      label: label ?? this.label,
+      enabled: enabled ?? this.enabled,
+      checkValidLossless: checkValidLossless ?? this.checkValidLossless,
+      supportsLossless: supportsLossless ?? this.supportsLossless,
+    );
+  }
+
+  factory MusicAddonConfig.fromJson(Map<String, dynamic> json) =>
+      MusicAddonConfig(
+        id: (json['id'] ?? '').toString(),
+        url: (json['url'] ?? '').toString(),
+        label: (json['label'] ?? '').toString(),
+        enabled: (json['enabled'] as bool?) ?? true,
+        checkValidLossless: (json['checkValidLossless'] as bool?) ?? true,
+        supportsLossless: (json['supportsLossless'] as bool?) ?? true,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'url': url,
+        'label': label,
+        'enabled': enabled,
+        'checkValidLossless': checkValidLossless,
+        'supportsLossless': supportsLossless,
+      };
 }
 
 class StreamResolutionInfo {
@@ -586,6 +837,11 @@ class StreamResolutionInfo {
   final int kbps;
   final String mimeType;
   final String clientName;
+  final MusicStreamSourceKind sourceKind;
+  final String? sourceLabel;
+  final bool isLossless;
+  final int? sampleRateHz;
+  final int? bitDepth;
   final double? loudnessDb;
   final int? contentLength;
   final bool isOffline;
@@ -598,17 +854,51 @@ class StreamResolutionInfo {
     this.kbps = 128,
     this.mimeType = 'audio/mp4',
     this.clientName = 'VISIONOS',
+    this.sourceKind = MusicStreamSourceKind.youtube,
+    this.sourceLabel,
+    this.isLossless = false,
+    this.sampleRateHz,
+    this.bitDepth,
     this.loudnessDb,
     this.contentLength,
     this.isOffline = false,
     required this.resolvedAtMs,
   });
 
+  bool get isHiResLossless =>
+      isLossless && ((bitDepth ?? 16) > 16 || (sampleRateHz ?? 44100) > 48000);
+
+  bool get isHighQuality =>
+      !isLossless &&
+      (sourceKind == MusicStreamSourceKind.jiosaavn || kbps >= 192);
+
+  String get qualityBadgeText {
+    if (isHiResLossless) return 'Hi-Res Lossless';
+    if (isLossless) return 'Lossless';
+    if (isOffline) return 'Downloaded';
+    if (isHighQuality || kbps >= 120) return 'High quality';
+    return 'Low';
+  }
+
+  String? get technicalSpecText {
+    if (isLossless) {
+      final bd = bitDepth ?? 16;
+      final khz = ((sampleRateHz ?? 44100) / 1000.0);
+      final khzText = khz == khz.roundToDouble()
+          ? '${khz.round()} kHz'
+          : '${khz.toStringAsFixed(1)} kHz';
+      return '$bd-bit/$khzText ${codecLabel.toUpperCase()}';
+    }
+    return null;
+  }
+
   String get codecLabel {
+    if (mimeType.contains('flac')) return 'FLAC';
+    if (mimeType.contains('alac')) return 'ALAC';
+    if (mimeType.contains('wav')) return 'WAV';
     if (isOffline) return 'Local';
     if (mimeType.contains('opus') || mimeType.contains('webm')) return 'Opus';
     if (mimeType.contains('mp4') || mimeType.contains('mp4a')) return 'AAC';
-    if (mimeType.contains('flac')) return 'FLAC';
     return mimeType.split(';').first;
   }
 }
@@ -690,8 +980,8 @@ class MusicEqualizerPreset {
 }
 
 class MusicSettings {
-  final int wifiMaxKbps;
-  final int mobileMaxKbps;
+  final MusicAudioQuality wifiQuality;
+  final MusicAudioQuality cellularQuality;
   final int crossfadeSeconds;
   final bool skipSilence;
   final double playbackSpeed;
@@ -700,10 +990,17 @@ class MusicSettings {
   final List<double> eqBandsDb;
   final bool saveHistory;
   final bool normalizeAudio;
+  final bool jiosaavnEnabled;
+  final List<MusicAddonConfig> addons;
+  final bool autoplayEnabled;
+  final bool automixEnabled;
+  final List<String> lyricsSourceOrder;
+  final Set<String> enabledLyricsSources;
+  final bool prioritizeSyllableSync;
 
   const MusicSettings({
-    this.wifiMaxKbps = 9999,
-    this.mobileMaxKbps = 192,
+    this.wifiQuality = MusicAudioQuality.lossless,
+    this.cellularQuality = MusicAudioQuality.high,
     this.crossfadeSeconds = 0,
     this.skipSilence = false,
     this.playbackSpeed = 1.0,
@@ -712,9 +1009,47 @@ class MusicSettings {
     this.eqBandsDb = const [0, 0, 0, 0, 0],
     this.saveHistory = true,
     this.normalizeAudio = true,
+    this.jiosaavnEnabled = true,
+    this.addons = const [],
+    this.autoplayEnabled = true,
+    this.automixEnabled = false,
+    this.lyricsSourceOrder = const [
+      'lrcRed',
+      'biniLyrics',
+      'betterLyrics',
+      'betterLyricsPortato',
+      'lyricsPlus',
+      'simpMusic',
+      'unison',
+      'youtubeTranscript',
+      'youtubeMusic',
+      'kugou',
+      'lrclib',
+      'genius',
+    ],
+    this.enabledLyricsSources = const {
+      'lrcRed',
+      'biniLyrics',
+      'betterLyrics',
+      'betterLyricsPortato',
+      'lyricsPlus',
+      'simpMusic',
+      'unison',
+      'youtubeTranscript',
+      'youtubeMusic',
+      'kugou',
+      'lrclib',
+      'genius',
+    },
+    this.prioritizeSyllableSync = false,
   });
 
+  int get wifiMaxKbps => wifiQuality.maxKbps;
+  int get mobileMaxKbps => cellularQuality.maxKbps;
+
   MusicSettings copyWith({
+    MusicAudioQuality? wifiQuality,
+    MusicAudioQuality? cellularQuality,
     int? wifiMaxKbps,
     int? mobileMaxKbps,
     int? crossfadeSeconds,
@@ -725,10 +1060,23 @@ class MusicSettings {
     List<double>? eqBandsDb,
     bool? saveHistory,
     bool? normalizeAudio,
+    bool? jiosaavnEnabled,
+    List<MusicAddonConfig>? addons,
+    bool? autoplayEnabled,
+    bool? automixEnabled,
+    List<String>? lyricsSourceOrder,
+    Set<String>? enabledLyricsSources,
+    bool? prioritizeSyllableSync,
   }) {
     return MusicSettings(
-      wifiMaxKbps: wifiMaxKbps ?? this.wifiMaxKbps,
-      mobileMaxKbps: mobileMaxKbps ?? this.mobileMaxKbps,
+      wifiQuality: wifiQuality ??
+          (wifiMaxKbps != null
+              ? MusicAudioQuality.fromNameOrKbps(null, wifiMaxKbps)
+              : this.wifiQuality),
+      cellularQuality: cellularQuality ??
+          (mobileMaxKbps != null
+              ? MusicAudioQuality.fromNameOrKbps(null, mobileMaxKbps)
+              : this.cellularQuality),
       crossfadeSeconds: crossfadeSeconds ?? this.crossfadeSeconds,
       skipSilence: skipSilence ?? this.skipSilence,
       playbackSpeed: playbackSpeed ?? this.playbackSpeed,
@@ -737,10 +1085,20 @@ class MusicSettings {
       eqBandsDb: eqBandsDb ?? this.eqBandsDb,
       saveHistory: saveHistory ?? this.saveHistory,
       normalizeAudio: normalizeAudio ?? this.normalizeAudio,
+      jiosaavnEnabled: jiosaavnEnabled ?? this.jiosaavnEnabled,
+      addons: addons ?? this.addons,
+      autoplayEnabled: autoplayEnabled ?? this.autoplayEnabled,
+      automixEnabled: automixEnabled ?? this.automixEnabled,
+      lyricsSourceOrder: lyricsSourceOrder ?? this.lyricsSourceOrder,
+      enabledLyricsSources: enabledLyricsSources ?? this.enabledLyricsSources,
+      prioritizeSyllableSync:
+          prioritizeSyllableSync ?? this.prioritizeSyllableSync,
     );
   }
 
   String toJsonString() => jsonEncode({
+        'wifiQuality': wifiQuality.name,
+        'cellularQuality': cellularQuality.name,
         'wifiMaxKbps': wifiMaxKbps,
         'mobileMaxKbps': mobileMaxKbps,
         'crossfadeSeconds': crossfadeSeconds,
@@ -751,14 +1109,38 @@ class MusicSettings {
         'eqBandsDb': eqBandsDb,
         'saveHistory': saveHistory,
         'normalizeAudio': normalizeAudio,
+        'jiosaavnEnabled': jiosaavnEnabled,
+        'addons': addons.map((a) => a.toJson()).toList(),
+        'autoplayEnabled': autoplayEnabled,
+        'automixEnabled': automixEnabled,
+        'lyricsSourceOrder': lyricsSourceOrder,
+        'enabledLyricsSources': enabledLyricsSources.toList(),
+        'prioritizeSyllableSync': prioritizeSyllableSync,
       });
 
   factory MusicSettings.fromJsonString(String raw) {
     try {
       final map = jsonDecode(raw) as Map<String, dynamic>;
+      final savedOrder = ((map['lyricsSourceOrder'] as List?) ?? const [])
+          .map((e) => '$e')
+          .toList();
+      final savedEnabled = ((map['enabledLyricsSources'] as List?) ?? const [])
+          .map((e) => '$e')
+          .toSet();
+      final rawAddons = (map['addons'] as List?) ?? const [];
+      final parsedAddons = rawAddons
+          .whereType<Map>()
+          .map((m) => MusicAddonConfig.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
       return MusicSettings(
-        wifiMaxKbps: (map['wifiMaxKbps'] as num?)?.toInt() ?? 9999,
-        mobileMaxKbps: (map['mobileMaxKbps'] as num?)?.toInt() ?? 192,
+        wifiQuality: MusicAudioQuality.fromNameOrKbps(
+          map['wifiQuality']?.toString(),
+          (map['wifiMaxKbps'] as num?)?.toInt(),
+        ),
+        cellularQuality: MusicAudioQuality.fromNameOrKbps(
+          map['cellularQuality']?.toString(),
+          (map['mobileMaxKbps'] as num?)?.toInt(),
+        ),
         crossfadeSeconds: (map['crossfadeSeconds'] as num?)?.toInt() ?? 0,
         skipSilence: (map['skipSilence'] as bool?) ?? false,
         playbackSpeed: (map['playbackSpeed'] as num?)?.toDouble() ?? 1.0,
@@ -769,6 +1151,18 @@ class MusicSettings {
             .toList(),
         saveHistory: (map['saveHistory'] as bool?) ?? true,
         normalizeAudio: (map['normalizeAudio'] as bool?) ?? true,
+        jiosaavnEnabled: (map['jiosaavnEnabled'] as bool?) ?? true,
+        addons: parsedAddons,
+        autoplayEnabled: (map['autoplayEnabled'] as bool?) ?? true,
+        automixEnabled: (map['automixEnabled'] as bool?) ?? false,
+        lyricsSourceOrder: savedOrder.isNotEmpty
+            ? savedOrder
+            : MusicLyricsSource.defaultOrderIds,
+        enabledLyricsSources: savedEnabled.isNotEmpty
+            ? savedEnabled
+            : MusicLyricsSource.defaultEnabledIds,
+        prioritizeSyllableSync:
+            (map['prioritizeSyllableSync'] as bool?) ?? false,
       );
     } catch (_) {
       return const MusicSettings();

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/gestures.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,11 +24,18 @@ import 'package:rexon_home/src/features/email/widgets/html_email_view.dart';
 import 'package:rexon_home/src/features/hermes/models/hermes_models.dart';
 import 'package:rexon_home/src/features/home/models/home_models.dart';
 import 'package:rexon_home/src/features/music/models/music_models.dart';
+import 'package:rexon_home/src/features/music/providers/music_provider.dart';
+import 'package:rexon_home/src/features/music/screens/music_settings_equalizer_screen.dart';
+import 'package:rexon_home/src/features/music/screens/now_playing_screen.dart';
+import 'package:rexon_home/src/features/music/services/addon_client.dart';
 import 'package:rexon_home/src/features/music/services/innertube_client.dart';
+import 'package:rexon_home/src/features/music/services/jiosaavn_service.dart';
 import 'package:rexon_home/src/features/music/services/lyrics_service.dart';
 import 'package:rexon_home/src/features/music/services/stream_resolver.dart';
+import 'package:rexon_home/src/features/music/services/track_matcher.dart';
 import 'package:rexon_home/src/features/music/services/yt_music_auth_service.dart';
 import 'package:rexon_home/src/features/music/widgets/bitchord_controls.dart';
+import 'package:rexon_home/src/features/music/widgets/bitchord_player_widgets.dart';
 import 'package:rexon_home/src/features/music/widgets/marquee_text.dart';
 import 'package:rexon_home/src/features/status/models/status_models.dart';
 
@@ -1100,4 +1108,224 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
       HttpOverrides.global = prevOverrides;
     }
   });
+
+  test('All 12 lyric providers, custom ordering, settings, Karaoke LRC & Genius HTML parse cleanly', () {
+    expect(MusicLyricsSource.values.length, 12);
+
+    // Custom ordering keeps user priority first and appends any newly added sources safely
+    final customOrder = MusicLyricsSource.ordered(['lrclib', 'genius', 'unknown']);
+    expect(customOrder[0], MusicLyricsSource.lrclib);
+    expect(customOrder[1], MusicLyricsSource.genius);
+    expect(customOrder.length, MusicLyricsSource.values.length);
+
+    final settings = const MusicSettings(
+      lyricsSourceOrder: ['kugou', 'lrclib'],
+      enabledLyricsSources: {'kugou', 'lrclib', 'genius'},
+      prioritizeSyllableSync: true,
+    );
+    final roundTrip = MusicSettings.fromJsonString(settings.toJsonString());
+    expect(roundTrip.lyricsSourceOrder, ['kugou', 'lrclib']);
+    expect(roundTrip.enabledLyricsSources, {'kugou', 'lrclib', 'genius'});
+    expect(roundTrip.prioritizeSyllableSync, isTrue);
+
+    final karaoke = parseKaraokeLrcLyrics(
+      '[1000,1500](1000,400)Hel(1400,500)lo (1900,600)world',
+    );
+    expect(karaoke.length, 1);
+    expect(karaoke.first.words.length, 3);
+    expect(karaoke.first.text, 'Hello world');
+
+    final genius = parseGeniusHtml(
+      '<div data-lyrics-container="true">[Verse 1]<br>Line one<br>Line two123Embed</div>'
+      '<div data-lyrics-container="true">You might also like<br>Chorus line</div>',
+    );
+    expect(genius.map((l) => l.text).toList(), [
+      '[Verse 1]',
+      'Line one',
+      'Line two',
+      'Chorus line',
+    ]);
+  });
+
+  test('JioSaavn DES-ECB decryption, conditional 320kbps selection & MusicAudioQuality tiers', () {
+    // Verified OpenSSL DES-ECB ciphertext with key "38346591"
+    const cipher = 'iPPGVzyogeiPwpro65A0eUaQggN+8+J4mELBR5ZydMKU+KewMUhPxQ==';
+    final decrypted = JioSaavnService.decryptMediaUrl(cipher);
+    expect(decrypted, 'http://aac.saavncdn.com/123/test_96.mp4');
+
+    // Only upgrade _96 -> _320 when more_info["320kbps"] == "true"
+    final upgraded320 = JioSaavnService.selectBestSaavnStream({
+      'more_info': {'encrypted_media_url': cipher, '320kbps': 'true'},
+    });
+    expect(upgraded320?.url, 'https://aac.saavncdn.com/123/test_320.mp4');
+    expect(upgraded320?.bitrateKbps, 320);
+
+    // Without 320kbps == "true", upgrade cleanly to 160 without forging a 403 _320 URL
+    final capped160 = JioSaavnService.selectBestSaavnStream({
+      'more_info': {'encrypted_media_url': cipher, '320kbps': 'false'},
+    });
+    expect(capped160?.url, 'https://aac.saavncdn.com/123/test_160.mp4');
+    expect(capped160?.bitrateKbps, 160);
+
+    expect(MusicAudioQuality.lossless.permitsAddons, isTrue);
+    expect(MusicAudioQuality.lossless.permitsJioSaavn, isTrue);
+    expect(MusicAudioQuality.high.permitsAddons, isFalse);
+    expect(MusicAudioQuality.high.permitsJioSaavn, isTrue);
+    expect(MusicAudioQuality.medium.permitsJioSaavn, isFalse);
+    expect(MusicAudioQuality.low.permitsJioSaavn, isFalse);
+  });
+
+  test('TrackMatcher matches soundtrack packaging, rejects remixes/live takes & parses addons', () {
+    const target = MusicTrack(
+      id: 'yt1',
+      title: 'Aeroplane (From "Think Indie")',
+      artists: [MusicArtistRef(name: 'Paal Dabba')],
+      durationSeconds: 168,
+    );
+    const cleanMatch = MusicTrack(
+      id: 'saavn1',
+      title: 'Aeroplane',
+      artists: [MusicArtistRef(name: 'Paal Dabba')],
+      album: 'Think Indie',
+      durationSeconds: 168,
+    );
+    const remixMismatch = MusicTrack(
+      id: 'saavn2',
+      title: 'Aeroplane (Remix)',
+      artists: [MusicArtistRef(name: 'Paal Dabba')],
+      durationSeconds: 168,
+    );
+    const runtimeMismatch = MusicTrack(
+      id: 'saavn3',
+      title: 'Aeroplane',
+      artists: [MusicArtistRef(name: 'Paal Dabba')],
+      durationSeconds: 260,
+    );
+
+    expect(TrackMatcher.score(target, cleanMatch), isNotNull);
+    expect(TrackMatcher.score(target, remixMismatch), isNull);
+    expect(TrackMatcher.score(target, runtimeMismatch), isNull);
+    expect(TrackMatcher.buildQueries(target).first, 'Aeroplane Paal Dabba');
+
+    final manifest = AddonManifest.fromJson(
+      {'name': 'HiRes Lossless Node', 'capabilities': ['lossless'], 'maxBitDepth': 24},
+      'https://lossless.example.com',
+    );
+    expect(manifest.name, 'HiRes Lossless Node');
+    expect(manifest.lossless, isTrue);
+    expect(manifest.maxBitDepth, 24);
+  });
+
+  testWidgets('BitChord On Wi-Fi picker & NowPlaying Player/Lyrics/Queue render cleanly without overflow', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.625;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final track = const MusicTrack(
+      id: 'demo_track',
+      title: 'Aeroplane (From "Think Indie")',
+      artists: [MusicArtistRef(name: 'Paal Dabba')],
+      album: 'Think Indie',
+      durationSeconds: 168,
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        musicPlayerProvider.overrideWith(() => _TestMusicController(track)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const BitChordQualityPickerScreen(isWifi: true),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('On Wi-Fi'), findsOneWidget);
+    expect(find.text('Lossless'), findsOneWidget);
+    expect(find.text('High'), findsOneWidget);
+    expect(find.text('Medium'), findsOneWidget);
+    expect(find.text('Low'), findsOneWidget);
+    expect(find.text('While on wi-fi'), findsOneWidget);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: const NowPlayingScreen(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Aeroplane (From "Think Indie")'), findsAtLeastNWidgets(1));
+    expect(find.text('Paal Dabba'), findsOneWidget);
+    expect(find.text('Hi-Res Lossless'), findsOneWidget);
+
+    // Switch to Lyrics mode via bottom live lyric preview / quote icon
+    await tester.tap(find.text('Naanum poneno'));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Lyrics by lrc.red'), findsOneWidget);
+
+    // Switch to Queue mode via Queue button
+    await tester.tap(find.byType(BitChordQueueStatusIcon));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.text('Continue Playing'), findsOneWidget);
+    expect(find.text('From AutoPlay'), findsOneWidget);
+  });
+}
+
+class _TestMusicController extends MusicController {
+  final MusicTrack _track;
+  _TestMusicController(this._track);
+
+  @override
+  MusicPlayerState build() {
+    return MusicPlayerState(
+      queue: [
+        _track,
+        const MusicTrack(
+          id: 'next_1',
+          title: 'Aasa Pulla',
+          artists: [MusicArtistRef(name: 'G. V. Prakash Kumar')],
+          durationSeconds: 195,
+          queueTier: QueueTier.autoplay,
+        ),
+      ],
+      currentIndex: 0,
+      isPlaying: true,
+      position: const Duration(seconds: 84),
+      duration: const Duration(seconds: 168),
+      streamInfo: const StreamResolutionInfo(
+        videoId: 'demo_track',
+        url: 'https://example.com/audio.flac',
+        kbps: 1411,
+        mimeType: 'audio/flac',
+        sourceKind: MusicStreamSourceKind.addon,
+        sourceLabel: 'Test Lossless',
+        isLossless: true,
+        sampleRateHz: 48000,
+        bitDepth: 24,
+        resolvedAtMs: 1,
+      ),
+      lyrics: const LyricsResult(
+        source: 'lrc.red',
+        sourceType: MusicLyricsSource.lrcRed,
+        isSynced: true,
+        lines: [
+          LyricLine(timeMs: 80000, text: 'Naanum poneno'),
+          LyricLine(timeMs: 90000, text: 'Namma aeroplane-la ponom'),
+        ],
+      ),
+      outputDeviceName: "Rexon's Phone",
+    );
+  }
 }

@@ -5,6 +5,7 @@ import 'package:rexon_home/src/app_shell.dart';
 import 'package:rexon_home/src/core/providers/settings_provider.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
+import 'package:rexon_home/src/features/music/services/music_audio_handler.dart';
 import 'package:rexon_home/src/features/onboarding/screens/onboarding_screen.dart';
 import 'package:rexon_home/src/rust/frb_generated.dart';
 
@@ -37,6 +38,7 @@ Future<void> main() async {
     await Firebase.initializeApp();
   } catch (_) {}
   await RustLib.init();
+  await RexonMusicAudioHandler.ensureInitialized();
   runApp(const ProviderScope(child: RexonHomeApp()));
 }
 

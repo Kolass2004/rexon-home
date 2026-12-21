@@ -10,18 +10,21 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
-import io.flutter.embedding.android.FlutterFragmentActivity
+import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 
-class MainActivity : FlutterFragmentActivity() {
+class MainActivity : AudioServiceFragmentActivity() {
   private val syncExecutor = Executors.newSingleThreadExecutor()
   private var pendingAuthResult: MethodChannel.Result? = null
   private val reqDeviceCredential = 4109
@@ -482,6 +485,115 @@ class MainActivity : FlutterFragmentActivity() {
             else -> result.notImplemented()
           }
         }
+
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rexon_home/music")
+        .setMethodCallHandler { call, result ->
+          when (call.method) {
+            "getCookies" -> {
+              val url = call.argument<String>("url") ?: "https://music.youtube.com"
+              try {
+                val cm = CookieManager.getInstance()
+                cm.flush()
+                val cookie = cm.getCookie(url) ?: ""
+                result.success(cookie)
+              } catch (e: Exception) {
+                result.error("COOKIE_ERR", e.message, null)
+              }
+            }
+            "clearCookies" -> {
+              try {
+                val cm = CookieManager.getInstance()
+                cm.removeAllCookies {
+                  cm.flush()
+                  try {
+                    WebStorage.getInstance().deleteAllData()
+                  } catch (_: Exception) {}
+                  result.success(true)
+                }
+              } catch (e: Exception) {
+                result.success(false)
+              }
+            }
+            "scanLocalAudio" -> {
+              syncExecutor.execute {
+                val tracks = queryLocalAudioTracks()
+                runOnUiThread { result.success(tracks) }
+              }
+            }
+            else -> result.notImplemented()
+          }
+        }
+  }
+
+  private fun queryLocalAudioTracks(): List<Map<String, Any>> {
+    val list = mutableListOf<Map<String, Any>>()
+    val projection =
+        arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.DATA,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.IS_MUSIC,
+        )
+    val selection = "${MediaStore.Audio.Media.DURATION} >= ?"
+    val selectionArgs = arrayOf("15000")
+    val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
+    try {
+      contentResolver
+          .query(
+              MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+              projection,
+              selection,
+              selectionArgs,
+              sortOrder,
+          )
+          ?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+            val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+            val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+            val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+            val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+            val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+            val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
+            val isMusicCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_MUSIC)
+
+            while (cursor.moveToNext()) {
+              val isMusic = cursor.getInt(isMusicCol) != 0
+              val path = cursor.getString(dataCol) ?: continue
+              if (!isMusic && !path.contains("Music", ignoreCase = true) && !path.contains("Download", ignoreCase = true)) {
+                continue
+              }
+              val file = File(path)
+              if (!file.exists()) continue
+              val title = cursor.getString(titleCol)?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension
+              val rawArtist = cursor.getString(artistCol)
+              val artist =
+                  if (rawArtist.isNullOrBlank() || rawArtist == "<unknown>") "Unknown Artist"
+                  else rawArtist
+              val rawAlbum = cursor.getString(albumCol)
+              val album =
+                  if (rawAlbum.isNullOrBlank() || rawAlbum == "<unknown>") "Device Storage"
+                  else rawAlbum
+              list.add(
+                  mapOf(
+                      "id" to "local_${cursor.getLong(idCol)}",
+                      "title" to title,
+                      "artist" to artist,
+                      "album" to album,
+                      "durationMs" to cursor.getLong(durCol),
+                      "path" to path,
+                      "size" to cursor.getLong(sizeCol),
+                      "mimeType" to (cursor.getString(mimeCol) ?: "audio/mpeg"),
+                  ))
+            }
+          }
+    } catch (_: Exception) {}
+    return list
   }
 
   private fun getDeviceAuthCapabilities(): Map<String, Any> {

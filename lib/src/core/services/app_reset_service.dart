@@ -16,6 +16,8 @@ import 'package:rexon_home/src/features/hermes/providers/hermes_provider.dart';
 import 'package:rexon_home/src/features/home/providers/calendar_provider.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
 import 'package:rexon_home/src/features/home/providers/home_provider.dart';
+import 'package:rexon_home/src/features/music/providers/music_library_provider.dart';
+import 'package:rexon_home/src/features/music/providers/music_provider.dart';
 import 'package:rexon_home/src/features/home/services/background_sync_service.dart';
 import 'package:rexon_home/src/features/sftp/providers/discovery_provider.dart';
 import 'package:rexon_home/src/features/sftp/providers/local_storage_provider.dart';
@@ -59,6 +61,8 @@ class AppResetService {
     await Future.wait([
       ref.read(cloudProvider.notifier).signOut(),
       ref.read(googleAuthProvider.notifier).signOut(),
+      ref.read(musicPlayerProvider.notifier).stopAndReset(),
+      ref.read(musicLibraryProvider.notifier).resetForLogout(),
       FirebaseSyncService.signOut(),
     ]);
 
@@ -98,6 +102,8 @@ class AppResetService {
     ref.invalidate(transferProvider);
     ref.invalidate(statusProvider);
     ref.invalidate(localStorageProvider);
+    ref.invalidate(musicPlayerProvider);
+    ref.invalidate(musicLibraryProvider);
   }
 }
 

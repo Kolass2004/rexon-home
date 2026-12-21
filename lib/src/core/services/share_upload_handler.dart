@@ -113,13 +113,13 @@ Future<void> handleIncomingSharePayload({
   }
 
   if (target == 'cloud') {
-    onSwitchTab(3); // Files tab
+    onSwitchTab(4); // Files tab
     await _handleCloudShare(context, ref, payload.files);
   } else if (target == 'drive') {
-    onSwitchTab(3); // Files tab
+    onSwitchTab(4); // Files tab
     await _handleDriveShare(context, ref, payload.files);
   } else if (target == 'sftp') {
-    onSwitchTab(3); // Files tab
+    onSwitchTab(4); // Files tab
     await _handleSftpShare(context, ref, payload.files);
   }
 }

@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -20,6 +22,13 @@ import 'package:rexon_home/src/features/email/models/email_models.dart';
 import 'package:rexon_home/src/features/email/widgets/html_email_view.dart';
 import 'package:rexon_home/src/features/hermes/models/hermes_models.dart';
 import 'package:rexon_home/src/features/home/models/home_models.dart';
+import 'package:rexon_home/src/features/music/models/music_models.dart';
+import 'package:rexon_home/src/features/music/services/innertube_client.dart';
+import 'package:rexon_home/src/features/music/services/lyrics_service.dart';
+import 'package:rexon_home/src/features/music/services/stream_resolver.dart';
+import 'package:rexon_home/src/features/music/services/yt_music_auth_service.dart';
+import 'package:rexon_home/src/features/music/widgets/bitchord_controls.dart';
+import 'package:rexon_home/src/features/music/widgets/marquee_text.dart';
 import 'package:rexon_home/src/features/status/models/status_models.dart';
 
 void main() {
@@ -762,5 +771,333 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
     final restored = EmailThread.fromCacheJson(thread.toCacheJson());
     expect(restored.id, 't_cid');
     expect(restored.messages.first.htmlBody, msg.htmlBody);
+  });
+
+  test('YT Music auth SAPISIDHASH signing and datasync id normalization', () {
+    const cookie = 'PREF=tz=Asia.Calcutta; __Secure-3PAPISID=abc123token; SID=xyz';
+    expect(extractSapisidFromCookie(cookie), 'abc123token');
+    expect(hasSapisidCookie(cookie), isTrue);
+    expect(hasSapisidCookie('PREF=1; SID=xyz'), isFalse);
+
+    final hash = computeSapisidHash('abc123token', timestampSeconds: 1700000000);
+    expect(hash, startsWith('SAPISIDHASH 1700000000_'));
+    expect(hash.length, greaterThan(45));
+
+    expect(normalizeDataSyncId('syncA||syncB'), 'syncA');
+    expect(normalizeDataSyncId('||onlySecond'), 'onlySecond');
+  });
+
+  test('Music queue tiers keep user queued items ahead of context and autoplay', () {
+    final baseQueue = [
+      const MusicTrack(id: 't1', title: 'Track 1', queueTier: QueueTier.context),
+      const MusicTrack(id: 't2', title: 'Track 2', queueTier: QueueTier.context),
+      const MusicTrack(id: 'r1', title: 'Radio 1', queueTier: QueueTier.autoplay),
+    ];
+    final afterQueue = insertIntoTieredQueue(
+      queue: baseQueue,
+      currentIndex: 0,
+      track: const MusicTrack(id: 'u1', title: 'User 1'),
+    );
+    expect(afterQueue.map((e) => e.id).toList(), ['t1', 'u1', 't2', 'r1']);
+
+    final afterSecond = insertIntoTieredQueue(
+      queue: afterQueue,
+      currentIndex: 0,
+      track: const MusicTrack(id: 'u2', title: 'User 2'),
+    );
+    expect(afterSecond.map((e) => e.id).toList(), ['t1', 'u1', 'u2', 't2', 'r1']);
+
+    final afterPlayNext = insertIntoTieredQueue(
+      queue: afterSecond,
+      currentIndex: 0,
+      track: const MusicTrack(id: 'next', title: 'Play Next'),
+      playNext: true,
+    );
+    expect(afterPlayNext.map((e) => e.id).toList(), ['t1', 'next', 'u1', 'u2', 't2', 'r1']);
+  });
+
+  test('Innertube home feed parser extracts chips and song shelves', () {
+    final sample = {
+      'contents': {
+        'singleColumnBrowseResultsRenderer': {
+          'tabs': [
+            {
+              'tabRenderer': {
+                'content': {
+                  'sectionListRenderer': {
+                    'header': {
+                      'chipCloudRenderer': {
+                        'chips': [
+                          {
+                            'chipCloudChipRenderer': {
+                              'text': {'runs': [{'text': 'Focus'}]},
+                              'isSelected': false,
+                              'navigationEndpoint': {
+                                'browseEndpoint': {'params': 'chip_focus_p'},
+                              },
+                            },
+                          },
+                        ],
+                      },
+                    },
+                    'contents': [
+                      {
+                        'musicCarouselShelfRenderer': {
+                          'header': {
+                            'musicCarouselShelfBasicHeaderRenderer': {
+                              'title': {'runs': [{'text': 'Quick picks'}]},
+                            },
+                          },
+                          'contents': [
+                            {
+                              'musicResponsiveListItemRenderer': {
+                                'overlay': {
+                                  'musicItemThumbnailOverlayRenderer': {
+                                    'content': {
+                                      'musicPlayButtonRenderer': {
+                                        'playNavigationEndpoint': {
+                                          'watchEndpoint': {'videoId': 'dQw4w9WgXcQ'},
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                                'flexColumns': [
+                                  {
+                                    'musicResponsiveListItemFlexColumnRenderer': {
+                                      'text': {'runs': [{'text': 'Midnight Signal'}]},
+                                    },
+                                  },
+                                  {
+                                    'musicResponsiveListItemFlexColumnRenderer': {
+                                      'text': {
+                                        'runs': [
+                                          {
+                                            'text': 'Synth Artist',
+                                            'navigationEndpoint': {
+                                              'browseEndpoint': {'browseId': 'UC_artist_1'},
+                                            },
+                                          },
+                                        ],
+                                      },
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    };
+
+    final feed = parseMusicHomeFeed(sample);
+    expect(feed.chips.length, 1);
+    expect(feed.chips.first.title, 'Focus');
+    expect(feed.shelves.length, 1);
+    expect(feed.shelves.first.isQuickPicks, isTrue);
+    expect(feed.shelves.first.items.first.track?.id, 'dQw4w9WgXcQ');
+    expect(feed.shelves.first.items.first.track?.artistText, 'Synth Artist');
+  });
+
+  test('Lyrics LRC, Enhanced LRC word timing, and TTML parsing', () {
+    final lrc = parseLrcLyrics('[00:12.50][00:45.00]Chorus line\n[00:20.00]');
+    expect(lrc.length, 3);
+    expect(lrc.first.timeMs, 12500);
+    expect(lrc.first.text, 'Chorus line');
+    expect(lrc[1].isInstrumental, isTrue);
+    expect(lrc.last.timeMs, 45000);
+
+    final enhanced = parseEnhancedLrcLyrics(
+      '[00:05.00]<00:05.00>Hello <00:05.40>world &amp; stars',
+    );
+    expect(enhanced.length, 1);
+    expect(enhanced.first.words.length, 2);
+    expect(enhanced.first.words.first.timeMs, 5000);
+    expect(enhanced.first.words.last.text, 'world & stars');
+
+    final ttml = parseTtmlLyrics(
+      '<p begin="00:10.500" end="00:13.000"><span begin="00:10.500" end="00:11.000">Wake</span> <span begin="00:11.200" end="00:12.000">up</span></p>',
+    );
+    expect(ttml.length, 1);
+    expect(ttml.first.timeMs, 10500);
+    expect(ttml.first.words.length, 2);
+    expect(ttml.first.text, 'Wake up');
+
+    final eq5 = MusicEqualizerPreset.presets[1].sampleForBandCount(5);
+    expect(eq5.length, 5);
+    expect(eq5.first, 6.0);
+  });
+
+  test('High-res album art upscaling and fallback matches BitChord rules', () {
+    expect(
+      artworkAt('https://lh3.googleusercontent.com/cover=w120-h120-l90-rj', px: 1200),
+      'https://lh3.googleusercontent.com/cover=w1200-h1200-l90-rj',
+    );
+    expect(
+      artworkAt('https://yt3.ggpht.com/ytc/avatar=s88-c', px: 544),
+      'https://yt3.ggpht.com/ytc/avatar=s544-c',
+    );
+    expect(
+      artworkAt('https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg?sqp=abc&rs=xyz', px: 1200),
+      'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg',
+    );
+    expect(
+      youTubeThumbnailFallback('https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg'),
+      'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg',
+    );
+    expect(
+      youTubeThumbnailFallback('https://lh3.googleusercontent.com/x=w544-h544'),
+      isNull,
+    );
+  });
+
+  testWidgets('MarqueeText and BitChord transport controls render without overflow on 320px screen', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: Scaffold(
+          body: SizedBox(
+            width: 320,
+            child: Column(
+              children: [
+                const MarqueeText(
+                  'Ultra Lengthy Song Title With Featured Artists And Extended Remix Edition Label',
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    BitchordSkipButton(
+                      isNext: false,
+                      onPressed: () {},
+                      color: Colors.white,
+                    ),
+                    BitchordPlayPauseButton(
+                      isPlaying: true,
+                      isBuffering: false,
+                      onPressed: () {},
+                      iconColor: Colors.black,
+                    ),
+                    BitchordSkipButton(
+                      isNext: true,
+                      onPressed: () {},
+                      color: Colors.white,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(MarqueeText), findsOneWidget);
+    expect(find.byType(BitchordPlayPauseButton), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('MusicStreamProxy handles >1MB chunking, upstream retries, and 416 EOF ranges', () async {
+    final prevOverrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+    try {
+      // Create a 1.2 MB deterministic payload.
+      final payload = List<int>.generate(1200 * 1024, (i) => i & 0xFF);
+      var rangeRequests = 0;
+      var injectedTransientError = false;
+      final upstream = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      upstream.listen((req) async {
+        final range = req.headers.value(HttpHeaders.rangeHeader);
+        if (range != null && range.startsWith('bytes=')) {
+          rangeRequests++;
+          final spec = range.substring(6).split('-');
+          final start = int.parse(spec[0]);
+          final end = spec[1].isEmpty
+              ? payload.length - 1
+              : min(int.parse(spec[1]), payload.length - 1);
+          // Fail once on the 2nd chunk (>512KB) to verify proxy retry continuity.
+          if (start >= 512 * 1024 && !injectedTransientError) {
+            injectedTransientError = true;
+            req.response.statusCode = HttpStatus.serviceUnavailable;
+            await req.response.close();
+            return;
+          }
+          req.response.statusCode = HttpStatus.partialContent;
+          req.response.contentLength = end - start + 1;
+          req.response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes $start-$end/${payload.length}',
+          );
+          req.response.add(payload.sublist(start, end + 1));
+          await req.response.close();
+        } else {
+          req.response.statusCode = HttpStatus.ok;
+          req.response.contentLength = payload.length;
+          req.response.add(payload);
+          await req.response.close();
+        }
+      });
+
+      final proxy = MusicStreamProxy();
+      final client = HttpClient();
+      try {
+        final proxyUrl = await proxy.registerStream(
+          StreamResolutionInfo(
+            videoId: 'test_chunk',
+            url: 'http://127.0.0.1:${upstream.port}/audio?clen=${payload.length}',
+            kbps: 128,
+            mimeType: 'audio/mp4',
+            clientName: 'VISIONOS',
+            contentLength: payload.length,
+            resolvedAtMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+
+        // Full range fetch over multiple 512KB proxy chunks + 1 retry
+        final req = await client.getUrl(Uri.parse(proxyUrl));
+        req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-');
+        final resp = await req.close();
+        expect(resp.statusCode, HttpStatus.partialContent);
+        final received = <int>[];
+        await for (final b in resp) {
+          received.addAll(b);
+        }
+        expect(received.length, payload.length);
+        expect(received[0], payload[0]);
+        expect(received[512 * 1024], payload[512 * 1024]);
+        expect(received.last, payload.last);
+        expect(injectedTransientError, isTrue);
+        expect(rangeRequests, greaterThanOrEqualTo(4));
+
+        // EOF out-of-range must cleanly return 416 Range Not Satisfiable
+        final eofReq = await client.getUrl(Uri.parse(proxyUrl));
+        eofReq.headers.set(HttpHeaders.rangeHeader, 'bytes=${payload.length}-');
+        final eofResp = await eofReq.close();
+        await eofResp.drain<void>();
+        expect(eofResp.statusCode, HttpStatus.requestedRangeNotSatisfiable);
+      } finally {
+        client.close(force: true);
+        await proxy.close();
+        await upstream.close(force: true);
+      }
+
+      const detail = MusicBrowseDetail(
+        browseId: 'VLtest',
+        title: 'Playlist',
+        type: MusicBrowseType.playlist,
+        continuation: 'tok1',
+      );
+      expect(detail.copyWith(clearContinuation: true).continuation, isNull);
+    } finally {
+      HttpOverrides.global = prevOverrides;
+    }
   });
 }

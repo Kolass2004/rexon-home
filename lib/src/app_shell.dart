@@ -20,6 +20,9 @@ import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart
 import 'package:rexon_home/src/features/home/providers/home_provider.dart';
 import 'package:rexon_home/src/features/home/screens/home_screen.dart';
 import 'package:rexon_home/src/features/home/screens/weather_forecast_screen.dart';
+import 'package:rexon_home/src/features/music/providers/music_provider.dart';
+import 'package:rexon_home/src/features/music/screens/music_tab_screen.dart';
+import 'package:rexon_home/src/features/music/widgets/music_mini_player.dart';
 import 'package:rexon_home/src/features/settings/screens/settings_screen.dart';
 import 'package:rexon_home/src/features/sftp/providers/sftp_provider.dart';
 import 'package:rexon_home/src/features/sftp/providers/transfer_provider.dart';
@@ -103,7 +106,7 @@ class _AppShellState extends ConsumerState<AppShell>
         ));
       case 'status':
         nav.popUntil((r) => r.isFirst);
-        _selectTab(2);
+        _selectTab(3);
       case 'hermes':
         _selectTab(0);
         if (req.newChat) {
@@ -193,7 +196,7 @@ class _AppShellState extends ConsumerState<AppShell>
       _sftpPrefillHost = host;
       _sftpPrefillLabel = label;
     });
-    _selectTab(3); // Files tab
+    _selectTab(4); // Files tab
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => SftpTabScreen(
@@ -244,6 +247,8 @@ class _AppShellState extends ConsumerState<AppShell>
     );
     final activeTransfers =
         ref.watch(transferProvider.select((t) => t.activeCount));
+    final musicPlaying =
+        ref.watch(musicPlayerProvider.select((s) => s.isPlaying));
 
     final rx = context.rx;
     Color? statusDotColor;
@@ -269,10 +274,11 @@ class _AppShellState extends ConsumerState<AppShell>
         children: [
           _KeepAlivePage(
             child: HomeScreen(
-              onOpenSettings: () => _selectTab(4),
+              onOpenSettings: () => _selectTab(5),
             ),
           ),
           const _KeepAlivePage(child: BlogsScreen()),
+          const _KeepAlivePage(child: MusicTabScreen()),
           _KeepAlivePage(
             child: StatusScreen(onOpenSftpForHost: _openSftpForHost),
           ),
@@ -294,12 +300,19 @@ class _AppShellState extends ConsumerState<AppShell>
           const _KeepAlivePage(child: SettingsScreen()),
         ],
       ),
-      bottomNavigationBar: _FloatingShellNavBar(
-        selectedIndex: _selectedIndex,
-        onSelect: _selectTab,
-        statusDotColor: statusDotColor,
-        activeTransfers: activeTransfers,
-        sftpConnected: sftpConnected,
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const MusicMiniPlayer(),
+          _FloatingShellNavBar(
+            selectedIndex: _selectedIndex,
+            onSelect: _selectTab,
+            statusDotColor: statusDotColor,
+            activeTransfers: activeTransfers,
+            sftpConnected: sftpConnected,
+            musicPlaying: musicPlaying,
+          ),
+        ],
       ),
     );
   }
@@ -332,6 +345,7 @@ class _FloatingShellNavBar extends StatelessWidget {
   final Color? statusDotColor;
   final int activeTransfers;
   final bool sftpConnected;
+  final bool musicPlaying;
 
   const _FloatingShellNavBar({
     required this.selectedIndex,
@@ -339,6 +353,7 @@ class _FloatingShellNavBar extends StatelessWidget {
     required this.statusDotColor,
     required this.activeTransfers,
     required this.sftpConnected,
+    required this.musicPlaying,
   });
 
   @override
@@ -349,9 +364,9 @@ class _FloatingShellNavBar extends StatelessWidget {
 
     return Container(
       color: rx.bg,
-      padding: EdgeInsets.fromLTRB(14, 6, 14, 10 + bottomInset),
+      padding: EdgeInsets.fromLTRB(12, 4, 12, 10 + bottomInset),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         decoration: BoxDecoration(
           color: rx.surface.withValues(alpha: isDark ? 0.96 : 0.98),
           borderRadius: BorderRadius.circular(999),
@@ -386,30 +401,38 @@ class _FloatingShellNavBar extends StatelessWidget {
               onTap: () => onSelect(1),
             ),
             _ShellNavItem(
-              label: 'Status',
+              label: 'Music',
               selected: selectedIndex == 2,
-              icon: Icons.monitor_heart_outlined,
-              selectedIcon: Icons.monitor_heart_rounded,
-              badgeColor: statusDotColor,
+              icon: Icons.music_note_outlined,
+              selectedIcon: Icons.music_note_rounded,
+              badgeColor: musicPlaying ? rx.accent : null,
               onTap: () => onSelect(2),
             ),
             _ShellNavItem(
-              label: 'Files',
+              label: 'Status',
               selected: selectedIndex == 3,
+              icon: Icons.monitor_heart_outlined,
+              selectedIcon: Icons.monitor_heart_rounded,
+              badgeColor: statusDotColor,
+              onTap: () => onSelect(3),
+            ),
+            _ShellNavItem(
+              label: 'Files',
+              selected: selectedIndex == 4,
               icon: Icons.folder_outlined,
               selectedIcon: Icons.folder_rounded,
               badgeColor: activeTransfers > 0
                   ? rx.accent
                   : (sftpConnected ? rx.success : null),
               badgeText: activeTransfers > 0 ? '$activeTransfers' : null,
-              onTap: () => onSelect(3),
+              onTap: () => onSelect(4),
             ),
             _ShellNavItem(
               label: 'Settings',
-              selected: selectedIndex == 4,
+              selected: selectedIndex == 5,
               icon: Icons.tune_rounded,
               selectedIcon: Icons.tune_rounded,
-              onTap: () => onSelect(4),
+              onTap: () => onSelect(5),
             ),
           ],
         ),
@@ -483,7 +506,7 @@ class _ShellNavItem extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 10.5,
+                  fontSize: 9.8,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   color: fg,
                 ),

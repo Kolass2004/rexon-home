@@ -1,0 +1,1158 @@
+import 'dart:async';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:rexon_home/src/core/theme/app_theme.dart';
+import 'package:rexon_home/src/features/music/models/music_models.dart';
+import 'package:rexon_home/src/features/music/providers/music_library_provider.dart';
+import 'package:rexon_home/src/features/music/providers/music_provider.dart';
+import 'package:rexon_home/src/features/music/screens/music_detail_screen.dart';
+import 'package:rexon_home/src/features/music/screens/music_search_screen.dart';
+import 'package:rexon_home/src/features/music/screens/music_settings_equalizer_screen.dart';
+import 'package:rexon_home/src/features/music/screens/yt_music_login_screen.dart';
+import 'package:rexon_home/src/features/music/widgets/music_artwork.dart';
+
+enum _MusicSection { home, explore, library, history }
+
+class MusicTabScreen extends ConsumerStatefulWidget {
+  const MusicTabScreen({super.key});
+
+  @override
+  ConsumerState<MusicTabScreen> createState() => _MusicTabScreenState();
+}
+
+class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
+  _MusicSection _section = _MusicSection.home;
+  String _historyFilter = '';
+  final ScrollController _homeScrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _homeScrollController.addListener(_maybeAutoLoadMoreHome);
+  }
+
+  @override
+  void dispose() {
+    _homeScrollController.removeListener(_maybeAutoLoadMoreHome);
+    _homeScrollController.dispose();
+    super.dispose();
+  }
+
+  void _maybeAutoLoadMoreHome() {
+    if (!mounted || !_homeScrollController.hasClients) return;
+    final lib = ref.read(musicLibraryProvider);
+    if (lib.homeContinuation == null ||
+        lib.homeLoading ||
+        lib.homeLoadingMore) {
+      return;
+    }
+    final pos = _homeScrollController.position;
+    if (pos.extentAfter < 600) {
+      unawaited(ref.read(musicLibraryProvider.notifier).loadMoreHome());
+    }
+  }
+
+  void _openItem(MusicShelfItem item) {
+    if (item.track != null) {
+      unawaited(ref.read(musicPlayerProvider.notifier).playTrack(item.track!));
+      return;
+    }
+    final targetId = item.browseId ?? item.playlistId;
+    if (targetId == null || targetId.isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MusicDetailScreen(
+          browseId: targetId,
+          params: item.params,
+          initialTitle: item.title,
+          initialThumb: item.thumbnailUrl,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    final lib = ref.watch(musicLibraryProvider);
+    final playerState = ref.watch(musicPlayerProvider);
+    final account = lib.activeAccount;
+
+    return Scaffold(
+      backgroundColor: rx.bg,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            // One UI Top Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 16, 10),
+              child: Row(
+                children: [
+                  Text(
+                    'Music',
+                    style: TextStyle(
+                      fontSize: 30,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.6,
+                      color: rx.textPrimary,
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: 'Search music',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const MusicSearchScreen(),
+                      ),
+                    ),
+                    icon: const Icon(Icons.search_rounded, size: 25),
+                  ),
+                  IconButton(
+                    tooltip: 'Equalizer & audio settings',
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const MusicSettingsEqualizerScreen(),
+                      ),
+                    ),
+                    icon: Icon(
+                      Icons.equalizer_rounded,
+                      size: 24,
+                      color: playerState.settings.eqEnabled
+                          ? rx.accent
+                          : rx.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  GestureDetector(
+                    onTap: () => showMusicAccountSheet(context, ref),
+                    child: Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: account != null ? rx.accent : rx.border,
+                          width: 1.5,
+                        ),
+                      ),
+                      child: MusicArtwork(
+                        url: account?.avatarUrl,
+                        size: 32,
+                        circular: true,
+                        fallbackIcon: Icons.person_outline_rounded,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // One UI Segmented Section Pills
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: rx.surface,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: rx.border, width: 0.7),
+                ),
+                child: Row(
+                  children: [
+                    _SectionPill(
+                      label: 'Home',
+                      icon: Icons.home_rounded,
+                      selected: _section == _MusicSection.home,
+                      onTap: () => setState(() => _section = _MusicSection.home),
+                    ),
+                    _SectionPill(
+                      label: 'Explore',
+                      icon: Icons.explore_rounded,
+                      selected: _section == _MusicSection.explore,
+                      onTap: () => setState(() => _section = _MusicSection.explore),
+                    ),
+                    _SectionPill(
+                      label: 'Library',
+                      icon: Icons.library_music_rounded,
+                      selected: _section == _MusicSection.library,
+                      onTap: () => setState(() => _section = _MusicSection.library),
+                    ),
+                    _SectionPill(
+                      label: 'History',
+                      icon: Icons.history_rounded,
+                      selected: _section == _MusicSection.history,
+                      onTap: () => setState(() => _section = _MusicSection.history),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            Expanded(
+              child: switch (_section) {
+                _MusicSection.home => _buildHomeTab(rx, lib),
+                _MusicSection.explore => _buildExploreTab(rx, lib),
+                _MusicSection.library => _buildLibraryTab(rx, lib),
+                _MusicSection.history => _buildHistoryTab(rx, lib, playerState),
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── HOME TAB ───────────────────────────────────────────────────────────────
+
+  Widget _buildHomeTab(RexonColors rx, MusicLibraryState lib) {
+    final bottomPad = ref.watch(musicPlayerProvider.select((s) => s.hasTrack))
+        ? 110.0
+        : 28.0;
+
+    if (lib.homeContinuation != null &&
+        !lib.homeLoading &&
+        !lib.homeLoadingMore &&
+        lib.homeShelves.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_homeScrollController.hasClients) return;
+        if (_homeScrollController.position.extentAfter < 600) {
+          _maybeAutoLoadMoreHome();
+        }
+      });
+    }
+
+    return RefreshIndicator(
+      onRefresh: () => ref
+          .read(musicLibraryProvider.notifier)
+          .loadHome(chipParams: lib.selectedChipParams),
+      child: ListView(
+        controller: _homeScrollController,
+        padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
+        children: [
+          if (!lib.isYtMusicSignedIn)
+            OneUiCard(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.all(16),
+              gradient: LinearGradient(
+                colors: [rx.briefStart, rx.briefMid],
+              ),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<bool>(
+                  builder: (_) => const YtMusicLoginScreen(),
+                ),
+              ),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 22,
+                    backgroundColor: rx.accent,
+                    child: Icon(Icons.music_note_rounded, color: rx.onAccent),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Connect YouTube Music',
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: rx.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          'Unlock your Speed Dial, Liked Music & playlists',
+                          style: TextStyle(fontSize: 12.5, color: rx.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, color: rx.accent),
+                ],
+              ),
+            ),
+
+          if (lib.chips.isNotEmpty) ...[
+            SizedBox(
+              height: 40,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: lib.chips.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (_, idx) {
+                  final chip = lib.chips[idx];
+                  final isSelected = lib.selectedChipParams == chip.params &&
+                      lib.selectedChipParams != null;
+                  return FilterChip(
+                    label: Text(chip.title),
+                    selected: isSelected,
+                    onSelected: (_) {
+                      final nextParams = isSelected ? null : chip.params;
+                      unawaited(ref
+                          .read(musicLibraryProvider.notifier)
+                          .loadHome(chipParams: nextParams));
+                    },
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+
+          if (lib.homeLoading && lib.homeShelves.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 64),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (lib.homeError != null && lib.homeShelves.isEmpty)
+            OneUiCard(
+              padding: const EdgeInsets.all(22),
+              child: Column(
+                children: [
+                  Icon(Icons.wifi_off_rounded, size: 36, color: rx.textMuted),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Unable to load YouTube Music feed',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: rx.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    lib.homeError!,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: rx.textSecondary),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: () =>
+                        ref.read(musicLibraryProvider.notifier).loadHome(),
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            for (final shelf in lib.homeShelves) ...[
+              _ShelfHeader(shelf: shelf, onOpenDetail: () {
+                if (shelf.browseId != null) {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MusicDetailScreen(
+                        browseId: shelf.browseId!,
+                        params: shelf.params,
+                        initialTitle: shelf.title,
+                      ),
+                    ),
+                  );
+                }
+              }),
+              if (shelf.isQuickPicks ||
+                  shelf.items.every((i) => i.track != null))
+                OneUiCard(
+                  margin: const EdgeInsets.only(bottom: 20),
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < shelf.items.take(6).length; i++)
+                        if (shelf.items[i].track != null)
+                          MusicTrackTile(
+                            track: shelf.items[i].track!,
+                            onTap: () {
+                              final tracks = shelf.items
+                                  .map((e) => e.track)
+                                  .whereType<MusicTrack>()
+                                  .toList();
+                              unawaited(ref
+                                  .read(musicPlayerProvider.notifier)
+                                  .playTrack(
+                                    shelf.items[i].track!,
+                                    queue: tracks,
+                                    index: i,
+                                    loadAutoplayIfSingle: false,
+                                  ));
+                            },
+                          ),
+                    ],
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 20),
+                  child: SizedBox(
+                    height: 196,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: shelf.items.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 12),
+                      itemBuilder: (_, idx) {
+                        final item = shelf.items[idx];
+                        return SizedBox(
+                          width: 138,
+                          child: GestureDetector(
+                            onTap: () => _openItem(item),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                MusicArtwork(
+                                  url: item.thumbnailUrl,
+                                  size: 138,
+                                  radius: item.type == MusicShelfItemType.artist
+                                      ? 69
+                                      : 20,
+                                  circular:
+                                      item.type == MusicShelfItemType.artist,
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  item.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: rx.textPrimary,
+                                  ),
+                                ),
+                                if (item.subtitle.isNotEmpty)
+                                  Text(
+                                    item.subtitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: rx.textSecondary,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+            ],
+            if (lib.homeLoadingMore)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Center(
+                  child: SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2.4),
+                  ),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ── EXPLORE TAB ────────────────────────────────────────────────────────────
+
+  Widget _buildExploreTab(RexonColors rx, MusicLibraryState lib) {
+    final bottomPad = ref.watch(musicPlayerProvider.select((s) => s.hasTrack))
+        ? 110.0
+        : 28.0;
+
+    return RefreshIndicator(
+      onRefresh: () => ref.read(musicLibraryProvider.notifier).loadExplore(),
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
+        children: [
+          if (lib.exploreLoading && lib.exploreFeed.shelves.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 64),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          if (lib.exploreFeed.moodsAndGenres.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 4, 4, 10),
+              child: Text(
+                'Moods & Genres',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: rx.textPrimary,
+                ),
+              ),
+            ),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 3.1,
+              ),
+              itemCount: lib.exploreFeed.moodsAndGenres.length,
+              itemBuilder: (_, idx) {
+                final tile = lib.exploreFeed.moodsAndGenres[idx];
+                final stripe = Color(tile.stripeColor).withValues(alpha: 1.0);
+                return OneUiCard(
+                  radius: 16,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MusicDetailScreen(
+                        browseId: tile.browseId,
+                        params: tile.params,
+                        initialTitle: tile.title,
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 5,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          color: stripe,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          tile.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                            color: rx.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 18),
+          ],
+          for (final shelf in lib.exploreFeed.shelves) ...[
+            _ShelfHeader(shelf: shelf),
+            SizedBox(
+              height: 196,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: shelf.items.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                itemBuilder: (_, idx) {
+                  final item = shelf.items[idx];
+                  return SizedBox(
+                    width: 138,
+                    child: GestureDetector(
+                      onTap: () => _openItem(item),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          MusicArtwork(
+                            url: item.thumbnailUrl,
+                            size: 138,
+                            radius: 20,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: rx.textPrimary,
+                            ),
+                          ),
+                          if (item.subtitle.isNotEmpty)
+                            Text(
+                              item.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: rx.textSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ── LIBRARY TAB ────────────────────────────────────────────────────────────
+
+  Widget _buildLibraryTab(RexonColors rx, MusicLibraryState lib) {
+    final bottomPad = ref.watch(musicPlayerProvider.select((s) => s.hasTrack))
+        ? 110.0
+        : 28.0;
+
+    return RefreshIndicator(
+      onRefresh: () async {
+        await ref.read(musicLibraryProvider.notifier).loadLibrary();
+        await ref.read(musicLibraryProvider.notifier).scanDownloads();
+      },
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
+        children: [
+          // Quick Library Collections Grid
+          Row(
+            children: [
+              Expanded(
+                child: _LibraryHeroTile(
+                  icon: Icons.favorite_rounded,
+                  color: rx.danger,
+                  title: 'Liked Songs',
+                  subtitle: '${lib.likedSongs.length} tracks',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MusicDetailScreen(
+                        browseId: 'LM',
+                        initialTitle: 'Liked Songs',
+                        presetTracks: lib.likedSongs,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _LibraryHeroTile(
+                  icon: Icons.offline_pin_rounded,
+                  color: rx.success,
+                  title: 'Downloads',
+                  subtitle: '${lib.downloadedTracks.length} saved',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MusicDetailScreen(
+                        browseId: 'downloads',
+                        initialTitle: 'Offline Downloads',
+                        presetTracks: lib.downloadedTracks,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          OneUiCard(
+            padding: const EdgeInsets.all(14),
+            onTap: () async {
+              await ref.read(musicLibraryProvider.notifier).scanLocalAudio();
+              final local = ref.read(musicLibraryProvider).localTracks;
+              if (!mounted) return;
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => MusicDetailScreen(
+                    browseId: 'local_device',
+                    initialTitle: 'On Device Audio',
+                    presetTracks: local,
+                  ),
+                ),
+              );
+            },
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 22,
+                  backgroundColor: rx.accentSoft,
+                  child: Icon(Icons.folder_open_rounded, color: rx.accent),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Device Music Folder',
+                        style: TextStyle(
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                          color: rx.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        lib.localTracks.isEmpty
+                            ? 'Tap to scan local MP3 / FLAC / M4A files'
+                            : '${lib.localTracks.length} local tracks found',
+                        style: TextStyle(fontSize: 12.5, color: rx.textSecondary),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right_rounded, color: rx.textMuted),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // Playlists Header
+          Row(
+            children: [
+              Text(
+                'Playlists',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: rx.textPrimary,
+                ),
+              ),
+              const Spacer(),
+              if (lib.isYtMusicSignedIn)
+                TextButton.icon(
+                  onPressed: () => showCreatePlaylistDialog(context, ref),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('New Playlist'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (!lib.isYtMusicSignedIn)
+            OneUiCard(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                'Sign in to YouTube Music to view and manage your cloud playlists, saved albums, and subscribed artists.',
+                style: TextStyle(color: rx.textSecondary, fontSize: 13),
+              ),
+            )
+          else if (lib.libraryLoading && lib.playlists.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else ...[
+            if (lib.playlists.isNotEmpty)
+              OneUiCard(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  children: lib.playlists.map((pl) {
+                    return ListTile(
+                      leading: MusicArtwork(
+                        url: pl.thumbnailUrl,
+                        size: 50,
+                        radius: 12,
+                      ),
+                      title: Text(
+                        pl.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        pl.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Icon(Icons.chevron_right_rounded, color: rx.textMuted),
+                      onTap: () => _openItem(pl),
+                    );
+                  }).toList(),
+                ),
+              ),
+            if (lib.albums.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              Text(
+                'Saved Albums',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: rx.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              OneUiCard(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  children: lib.albums.map((alb) {
+                    return ListTile(
+                      leading: MusicArtwork(
+                        url: alb.thumbnailUrl,
+                        size: 50,
+                        radius: 12,
+                      ),
+                      title: Text(
+                        alb.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        alb.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () => _openItem(alb),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+            if (lib.artists.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              Text(
+                'Artists',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: rx.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 8),
+              OneUiCard(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  children: lib.artists.map((art) {
+                    return ListTile(
+                      leading: MusicArtwork(
+                        url: art.thumbnailUrl,
+                        size: 48,
+                        circular: true,
+                      ),
+                      title: Text(
+                        art.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: art.subtitle.isNotEmpty
+                          ? Text(
+                              art.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            )
+                          : null,
+                      onTap: () => _openItem(art),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ── HISTORY / REPLAY TAB ───────────────────────────────────────────────────
+
+  Widget _buildHistoryTab(
+    RexonColors rx,
+    MusicLibraryState lib,
+    MusicPlayerState player,
+  ) {
+    final bottomPad = player.hasTrack ? 110.0 : 28.0;
+    final filter = _historyFilter.toLowerCase();
+    final filtered = player.history.where((e) {
+      if (filter.isEmpty) return true;
+      return e.track.title.toLowerCase().contains(filter) ||
+          e.track.artistText.toLowerCase().contains(filter);
+    }).toList();
+
+    return ListView(
+      padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Container(
+            height: 44,
+            decoration: BoxDecoration(
+              color: rx.surface,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: rx.border),
+            ),
+            child: Row(
+              children: [
+                const SizedBox(width: 14),
+                Icon(Icons.search_rounded, size: 19, color: rx.textMuted),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    onChanged: (v) => setState(() => _historyFilter = v),
+                    decoration: InputDecoration(
+                      border: InputBorder.none,
+                      hintText: 'Filter listening history...',
+                      hintStyle: TextStyle(color: rx.textMuted, fontSize: 13.5),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        Row(
+          children: [
+            Text(
+              'Recently Played (${filtered.length})',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: rx.textPrimary,
+              ),
+            ),
+            const Spacer(),
+            if (player.history.isNotEmpty)
+              TextButton(
+                onPressed: () =>
+                    ref.read(musicPlayerProvider.notifier).clearHistory(),
+                child: const Text('Clear'),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (filtered.isEmpty)
+          OneUiCard(
+            padding: const EdgeInsets.all(22),
+            child: Center(
+              child: Text(
+                'Tracks you play appear here with replay counts.',
+                style: TextStyle(color: rx.textSecondary),
+              ),
+            ),
+          )
+        else
+          OneUiCard(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              children: filtered.map((entry) {
+                return MusicTrackTile(
+                  track: entry.track,
+                  trailingExtra: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: rx.accentSoft,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${entry.playCount}x',
+                      style: TextStyle(
+                        fontFamily: AppTheme.monoFont,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: rx.accent,
+                      ),
+                    ),
+                  ),
+                  onTap: () => ref
+                      .read(musicPlayerProvider.notifier)
+                      .playTrack(entry.track),
+                );
+              }).toList(),
+            ),
+          ),
+        if (lib.ytHistory.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          Text(
+            'YouTube Music Account History',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: rx.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          OneUiCard(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              children: [
+                for (var i = 0; i < lib.ytHistory.length; i++)
+                  MusicTrackTile(
+                    track: lib.ytHistory[i],
+                    onTap: () => ref
+                        .read(musicPlayerProvider.notifier)
+                        .playTrack(
+                          lib.ytHistory[i],
+                          queue: lib.ytHistory,
+                          index: i,
+                          loadAutoplayIfSingle: false,
+                        ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _SectionPill extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _SectionPill({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(
+            color: selected ? rx.accent : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: selected ? rx.onAccent : rx.textSecondary,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? rx.onAccent : rx.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShelfHeader extends StatelessWidget {
+  final MusicShelf shelf;
+  final VoidCallback? onOpenDetail;
+
+  const _ShelfHeader({required this.shelf, this.onOpenDetail});
+
+  @override
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 2, 4, 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (shelf.strapline != null && shelf.strapline!.isNotEmpty)
+                  Text(
+                    shelf.strapline!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: rx.textSecondary,
+                    ),
+                  ),
+                Text(
+                  shelf.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: rx.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (shelf.browseId != null && onOpenDetail != null)
+            TextButton(
+              onPressed: onOpenDetail,
+              child: const Text('See all'),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LibraryHeroTile extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _LibraryHeroTile({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    return OneUiCard(
+      padding: const EdgeInsets.all(14),
+      onTap: onTap,
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 20,
+            backgroundColor: color.withValues(alpha: 0.14),
+            child: Icon(icon, color: color, size: 20),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: rx.textPrimary,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: TextStyle(fontSize: 12, color: rx.textSecondary),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

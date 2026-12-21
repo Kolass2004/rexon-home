@@ -818,7 +818,10 @@ List<MusicShelf> parseMusicSearchShelves(Map<String, dynamic> doc) {
       ));
     }
     for (final nested in _asList(card['contents'])) {
-      final item = _parseResponsiveListItem(_asMap(_asMap(nested)['musicResponsiveListItemRenderer']));
+      final nm = _asMap(nested);
+      final item = nm.containsKey('musicMultiRowListItemRenderer')
+          ? _parseMultiRowListItem(_asMap(nm['musicMultiRowListItemRenderer']))
+          : _parseResponsiveListItem(_asMap(nm['musicResponsiveListItemRenderer']));
       if (item != null) items.add(item);
     }
     if (items.isNotEmpty) {
@@ -854,9 +857,14 @@ MusicBrowseDetail parseMusicBrowseDetail(String browseId, Map<String, dynamic> d
     final hdr = _findObjectsNamed(doc, key).firstOrNull;
     if (hdr == null) continue;
     title = _runsText(hdr['title']) ?? title;
-    subtitle = [_runsText(hdr['subtitle']), _runsText(hdr['secondSubtitle'])]
+    subtitle = [
+      _runsText(hdr['straplineTextOne']),
+      _runsText(hdr['subtitle']),
+      _runsText(hdr['secondSubtitle']),
+    ]
         .whereType<String>()
         .where((s) => s.isNotEmpty)
+        .toSet()
         .join(' · ');
     description = _runsText(_asMap(hdr['description'])['musicDescriptionShelfRenderer']?['description']) ??
         _runsText(hdr['description']) ??
@@ -883,7 +891,7 @@ MusicBrowseDetail parseMusicBrowseDetail(String browseId, Map<String, dynamic> d
     playlistId ??= watchEp['playlistId']?.toString();
   }
 
-  final tracks = _extractTracksAnywhere(doc);
+  final tracks = _extractTracksAnywhere(doc, fallbackShowTitle: title);
   final shelves = parseShelvesFromDocument(doc);
   final continuation = _findContinuation(doc);
 
@@ -926,6 +934,11 @@ List<MusicShelf> parseShelvesFromDocument(Map<String, dynamic> doc) {
       } else if (map.containsKey('musicResponsiveListItemRenderer')) {
         final item = _parseResponsiveListItem(
           _asMap(map['musicResponsiveListItemRenderer']),
+        );
+        if (item != null) items.add(item);
+      } else if (map.containsKey('musicMultiRowListItemRenderer')) {
+        final item = _parseMultiRowListItem(
+          _asMap(map['musicMultiRowListItemRenderer']),
         );
         if (item != null) items.add(item);
       }
@@ -1034,13 +1047,115 @@ List<MusicTrack> parseWatchNextTracks(Map<String, dynamic> doc) {
   return tracks;
 }
 
-List<MusicTrack> _extractTracksAnywhere(dynamic node) {
+List<MusicTrack> _extractTracksAnywhere(dynamic node, {String? fallbackShowTitle}) {
   final tracks = <MusicTrack>[];
+  final seenIds = <String>{};
   for (final r in _findObjectsNamed(node, 'musicResponsiveListItemRenderer')) {
     final item = _parseResponsiveListItem(r);
-    if (item?.track != null) tracks.add(item!.track!);
+    if (item?.track != null && seenIds.add(item!.track!.id)) {
+      tracks.add(item.track!);
+    }
+  }
+  for (final r in _findObjectsNamed(node, 'musicMultiRowListItemRenderer')) {
+    final item = _parseMultiRowListItem(r, fallbackShowTitle: fallbackShowTitle);
+    if (item?.track != null && seenIds.add(item!.track!.id)) {
+      tracks.add(item.track!);
+    }
   }
   return tracks;
+}
+
+MusicShelfItem? _parseMultiRowListItem(
+  Map<String, dynamic> r, {
+  String? fallbackShowTitle,
+}) {
+  final title = _runsText(r['title']) ?? '';
+  if (title.isEmpty) return null;
+
+  final onTapWatch = _asMap(_asMap(r['onTap'])['watchEndpoint']);
+  final overlayPlayEp = _asMap(
+    _asMap(
+      _asMap(
+        _asMap(r['overlay'])['musicItemThumbnailOverlayRenderer'],
+      )['content'],
+    )['musicPlayButtonRenderer'],
+  )['playNavigationEndpoint'];
+  final overlayWatch = _asMap(_asMap(overlayPlayEp)['watchEndpoint']);
+  var videoId =
+      onTapWatch['videoId']?.toString() ?? overlayWatch['videoId']?.toString();
+  if (videoId == null || videoId.isEmpty) {
+    for (final w in _findObjectsNamed(r, 'watchEndpoint')) {
+      final cand = w['videoId']?.toString();
+      if (cand != null && cand.isNotEmpty) {
+        videoId = cand;
+        break;
+      }
+    }
+  }
+  if (videoId == null || videoId.isEmpty) return null;
+
+  final showText = _runsText(r['secondTitle'])?.trim();
+  final subtitleText = _runsText(r['subtitle'])?.trim();
+  final displayArtist = (showText != null && showText.isNotEmpty)
+      ? showText
+      : ((fallbackShowTitle != null && fallbackShowTitle.isNotEmpty)
+          ? fallbackShowTitle
+          : (subtitleText != null && subtitleText.isNotEmpty
+              ? _extractPrimaryArtistFromSubtitle(subtitleText)
+              : 'Podcast'));
+
+  final durRaw = _runsText(
+        _asMap(_asMap(r['playbackProgress'])['musicPlaybackProgressRenderer'])
+            ['durationText'],
+      ) ??
+      _runsText(r['subtitle']) ??
+      '';
+  final durationSeconds = _parseEpisodeRuntimeSeconds(durRaw);
+  final thumb = _extractThumb(r['thumbnail']);
+
+  final track = MusicTrack(
+    id: videoId,
+    title: title,
+    artists: [MusicArtistRef(name: displayArtist)],
+    durationSeconds: durationSeconds,
+    thumbnailUrl: thumb,
+    isPodcast: true,
+    isExplicit: _findObjectsNamed(r['badges'], 'musicInlineBadgeRenderer').isNotEmpty,
+  );
+  return MusicShelfItem(
+    id: videoId,
+    title: title,
+    subtitle: [
+      if (subtitleText != null && subtitleText.isNotEmpty) subtitleText,
+      if (showText != null && showText.isNotEmpty) showText,
+    ].join(' · '),
+    thumbnailUrl: thumb,
+    type: MusicShelfItemType.podcast,
+    track: track,
+  );
+}
+
+int _parseEpisodeRuntimeSeconds(String text) {
+  if (text.trim().isEmpty) return 0;
+  final colonMatch = RegExp(r'\b(\d{1,2}:\d{2}(?::\d{2})?)\b').firstMatch(text);
+  if (colonMatch != null) {
+    return _parseDurationSeconds(colonMatch.group(1)!);
+  }
+  var seconds = 0;
+  for (final m in RegExp(r'(\d+)\s*(hr|hour|hours|h|min|mins|minute|minutes|m|sec|secs|second|seconds|s)\b',
+          caseSensitive: false)
+      .allMatches(text)) {
+    final val = int.tryParse(m.group(1) ?? '') ?? 0;
+    final unit = (m.group(2) ?? '').toLowerCase();
+    if (unit.startsWith('h')) {
+      seconds += val * 3600;
+    } else if (unit.startsWith('m')) {
+      seconds += val * 60;
+    } else {
+      seconds += val;
+    }
+  }
+  return seconds;
 }
 
 MusicShelfItem? _parseTwoRowItem(Map<String, dynamic> r) {

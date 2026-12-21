@@ -76,9 +76,11 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
   Widget build(BuildContext context) {
     final rx = context.rx;
     final lib = ref.watch(musicLibraryProvider);
-    final playerState = ref.watch(musicPlayerProvider);
+    final currentTrack =
+        ref.watch(musicPlayerProvider.select((s) => s.currentTrack));
+    final eqEnabled =
+        ref.watch(musicPlayerProvider.select((s) => s.settings.eqEnabled));
     final account = lib.activeAccount;
-    final currentTrack = playerState.currentTrack;
     final hasArtAppBar = currentTrack != null &&
         (currentTrack.highResThumbnailUrl ?? '').isNotEmpty;
     final topPad = MediaQuery.of(context).padding.top;
@@ -86,8 +88,10 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
         ? artworkAt(currentTrack.highResThumbnailUrl, px: 544)
         : null;
     final titleColor = hasArtAppBar ? Colors.white : rx.textPrimary;
+    final mono = musicMonoAccent(context);
 
-    return Scaffold(
+    return MusicMonoThemeScope(
+      child: Scaffold(
       backgroundColor: rx.bg,
       body: Column(
         children: [
@@ -183,11 +187,11 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
                             icon: Icon(
                               Icons.equalizer_rounded,
                               size: 24,
-                              color: playerState.settings.eqEnabled
-                                  ? (hasArtAppBar
-                                      ? Colors.lightBlueAccent
-                                      : rx.accent)
-                                  : titleColor,
+                              color: eqEnabled
+                                  ? (hasArtAppBar ? Colors.white : mono)
+                                  : titleColor.withValues(
+                                      alpha: hasArtAppBar ? 0.85 : 1.0,
+                                    ),
                             ),
                           ),
                           const SizedBox(width: 4),
@@ -200,9 +204,7 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
                                 border: Border.all(
                                   color: hasArtAppBar
                                       ? Colors.white.withValues(alpha: 0.72)
-                                      : (account != null
-                                          ? rx.accent
-                                          : rx.border),
+                                      : (account != null ? mono : rx.border),
                                   width: 1.5,
                                 ),
                               ),
@@ -290,10 +292,14 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
               _MusicSection.home => _buildHomeTab(rx, lib),
               _MusicSection.explore => _buildExploreTab(rx, lib),
               _MusicSection.library => _buildLibraryTab(rx, lib),
-              _MusicSection.history => _buildHistoryTab(rx, lib, playerState),
+              _MusicSection.history => _MusicHistoryTab(
+                  filter: _historyFilter,
+                  onFilterChanged: (v) => setState(() => _historyFilter = v),
+                ),
             },
           ),
         ],
+      ),
       ),
     );
   }
@@ -341,8 +347,11 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
                 children: [
                   CircleAvatar(
                     radius: 22,
-                    backgroundColor: rx.accent,
-                    child: Icon(Icons.music_note_rounded, color: rx.onAccent),
+                    backgroundColor: musicMonoAccent(context),
+                    child: Icon(
+                      Icons.music_note_rounded,
+                      color: musicMonoOnAccent(context),
+                    ),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -364,7 +373,7 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
                       ],
                     ),
                   ),
-                  Icon(Icons.chevron_right_rounded, color: rx.accent),
+                  Icon(Icons.chevron_right_rounded, color: musicMonoAccent(context)),
                 ],
               ),
             ),
@@ -380,8 +389,23 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
                   final chip = lib.chips[idx];
                   final isSelected = lib.selectedChipParams == chip.params &&
                       lib.selectedChipParams != null;
+                  final mono = musicMonoAccent(context);
+                  final onMono = musicMonoOnAccent(context);
                   return FilterChip(
-                    label: Text(chip.title),
+                    selectedColor: mono,
+                    checkmarkColor: onMono,
+                    backgroundColor: rx.surface,
+                    side: BorderSide(
+                      color: isSelected ? mono : rx.border,
+                      width: 0.7,
+                    ),
+                    label: Text(
+                      chip.title,
+                      style: TextStyle(
+                        color: isSelected ? onMono : rx.textPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                     selected: isSelected,
                     onSelected: (_) {
                       final nextParams = isSelected ? null : chip.params;
@@ -569,7 +593,7 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
             ),
           if (lib.exploreFeed.moodsAndGenres.isNotEmpty) ...[
             Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 12),
+              padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
               child: Text(
                 'Moods & Genres',
                 style: TextStyle(
@@ -581,6 +605,7 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
               ),
             ),
             GridView.builder(
+              padding: EdgeInsets.zero,
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -765,8 +790,11 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
               children: [
                 CircleAvatar(
                   radius: 22,
-                  backgroundColor: rx.accentSoft,
-                  child: Icon(Icons.folder_open_rounded, color: rx.accent),
+                  backgroundColor: musicMonoSoftBg(context),
+                  child: Icon(
+                    Icons.folder_open_rounded,
+                    color: musicMonoAccent(context),
+                  ),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -944,144 +972,213 @@ class _MusicTabScreenState extends ConsumerState<MusicTabScreen> {
   }
 
   // ── HISTORY / REPLAY TAB ───────────────────────────────────────────────────
+}
 
-  Widget _buildHistoryTab(
-    RexonColors rx,
-    MusicLibraryState lib,
-    MusicPlayerState player,
-  ) {
-    final bottomPad = player.hasTrack ? 110.0 : 28.0;
-    final filter = _historyFilter.toLowerCase();
-    final filtered = player.history.where((e) {
-      if (filter.isEmpty) return true;
-      return e.track.title.toLowerCase().contains(filter) ||
-          e.track.artistText.toLowerCase().contains(filter);
-    }).toList();
+class _MusicHistoryTab extends ConsumerWidget {
+  final String filter;
+  final ValueChanged<String> onFilterChanged;
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Container(
-            height: 44,
-            decoration: BoxDecoration(
-              color: rx.surface,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: rx.border),
-            ),
-            child: Row(
+  const _MusicHistoryTab({
+    required this.filter,
+    required this.onFilterChanged,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final rx = context.rx;
+    final mono = musicMonoAccent(context);
+    final softBg = musicMonoSoftBg(context);
+    final history = ref.watch(musicPlayerProvider.select((s) => s.history));
+    final hasTrack = ref.watch(musicPlayerProvider.select((s) => s.hasTrack));
+    final ytHistory = ref.watch(musicLibraryProvider.select((s) => s.ytHistory));
+    final bottomPad = hasTrack ? 110.0 : 28.0;
+
+    final q = filter.toLowerCase();
+    final filtered = q.isEmpty
+        ? history
+        : history
+            .where((e) =>
+                e.track.title.toLowerCase().contains(q) ||
+                e.track.artistText.toLowerCase().contains(q))
+            .toList(growable: false);
+
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(
+        parent: BouncingScrollPhysics(),
+      ),
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          sliver: SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const SizedBox(width: 14),
-                Icon(Icons.search_rounded, size: 19, color: rx.textMuted),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    onChanged: (v) => setState(() => _historyFilter = v),
-                    decoration: InputDecoration(
-                      border: InputBorder.none,
-                      hintText: 'Filter listening history...',
-                      hintStyle: TextStyle(color: rx.textMuted, fontSize: 13.5),
-                      isDense: true,
-                    ),
+                Container(
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: rx.surface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: rx.border),
                   ),
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 14),
+                      Icon(Icons.search_rounded, size: 19, color: rx.textMuted),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          onChanged: onFilterChanged,
+                          decoration: InputDecoration(
+                            border: InputBorder.none,
+                            hintText: 'Filter listening history...',
+                            hintStyle: TextStyle(color: rx.textMuted, fontSize: 13.5),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Text(
+                      'Recently Played (${filtered.length})',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        color: rx.textPrimary,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (history.isNotEmpty)
+                      TextButton(
+                        onPressed: () =>
+                            ref.read(musicPlayerProvider.notifier).clearHistory(),
+                        child: const Text('Clear'),
+                      ),
+                  ],
                 ),
               ],
             ),
           ),
         ),
-        Row(
-          children: [
-            Text(
-              'Recently Played (${filtered.length})',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                color: rx.textPrimary,
-              ),
-            ),
-            const Spacer(),
-            if (player.history.isNotEmpty)
-              TextButton(
-                onPressed: () =>
-                    ref.read(musicPlayerProvider.notifier).clearHistory(),
-                child: const Text('Clear'),
-              ),
-          ],
-        ),
-        const SizedBox(height: 6),
         if (filtered.isEmpty)
-          OneUiCard(
-            padding: const EdgeInsets.all(22),
-            child: Center(
-              child: Text(
-                'Tracks you play appear here with replay counts.',
-                style: TextStyle(color: rx.textSecondary),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverToBoxAdapter(
+              child: OneUiCard(
+                padding: const EdgeInsets.all(22),
+                child: Center(
+                  child: Text(
+                    'Tracks you play appear here with replay counts.',
+                    style: TextStyle(color: rx.textSecondary),
+                  ),
+                ),
               ),
             ),
           )
         else
-          OneUiCard(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Column(
-              children: filtered.map((entry) {
-                return MusicTrackTile(
-                  track: entry.track,
-                  trailingExtra: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: rx.accentSoft,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      '${entry.playCount}x',
-                      style: TextStyle(
-                        fontFamily: AppTheme.monoFont,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: rx.accent,
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.builder(
+              itemCount: filtered.length,
+              itemBuilder: (_, idx) {
+                final entry = filtered[idx];
+                return RepaintBoundary(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: rx.surface,
+                        borderRadius: BorderRadius.vertical(
+                          top: idx == 0
+                              ? const Radius.circular(22)
+                              : Radius.zero,
+                          bottom: idx == filtered.length - 1
+                              ? const Radius.circular(22)
+                              : Radius.zero,
+                        ),
+                      ),
+                      child: MusicTrackTile(
+                        track: entry.track,
+                        trailingExtra: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: softBg,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${entry.playCount}x',
+                            style: TextStyle(
+                              fontFamily: AppTheme.monoFont,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: mono,
+                            ),
+                          ),
+                        ),
+                        onTap: () => ref
+                            .read(musicPlayerProvider.notifier)
+                            .playTrack(entry.track),
                       ),
                     ),
                   ),
-                  onTap: () => ref
-                      .read(musicPlayerProvider.notifier)
-                      .playTrack(entry.track),
                 );
-              }).toList(),
+              },
             ),
           ),
-        if (lib.ytHistory.isNotEmpty) ...[
-          const SizedBox(height: 20),
-          Text(
-            'YouTube Music Account History',
-            style: TextStyle(
-              fontSize: 17,
-              fontWeight: FontWeight.w800,
-              color: rx.textPrimary,
+        if (ytHistory.isNotEmpty) ...[
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+            sliver: SliverToBoxAdapter(
+              child: Text(
+                'YouTube Music Account History',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  color: rx.textPrimary,
+                ),
+              ),
             ),
           ),
-          const SizedBox(height: 8),
-          OneUiCard(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Column(
-              children: [
-                for (var i = 0; i < lib.ytHistory.length; i++)
-                  MusicTrackTile(
-                    track: lib.ytHistory[i],
-                    onTap: () => ref
-                        .read(musicPlayerProvider.notifier)
-                        .playTrack(
-                          lib.ytHistory[i],
-                          queue: lib.ytHistory,
-                          index: i,
-                          loadAutoplayIfSingle: false,
-                        ),
+          SliverPadding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            sliver: SliverList.builder(
+              itemCount: ytHistory.length,
+              itemBuilder: (_, i) {
+                return RepaintBoundary(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: rx.surface,
+                      borderRadius: BorderRadius.vertical(
+                        top: i == 0 ? const Radius.circular(22) : Radius.zero,
+                        bottom: i == ytHistory.length - 1
+                            ? const Radius.circular(22)
+                            : Radius.zero,
+                      ),
+                    ),
+                    child: MusicTrackTile(
+                      track: ytHistory[i],
+                      onTap: () => ref
+                          .read(musicPlayerProvider.notifier)
+                          .playTrack(
+                            ytHistory[i],
+                            queue: ytHistory,
+                            index: i,
+                            loadAutoplayIfSingle: false,
+                          ),
+                    ),
                   ),
-              ],
+                );
+              },
             ),
           ),
         ],
+        SliverPadding(padding: EdgeInsets.only(bottom: bottomPad)),
       ],
     );
   }
@@ -1105,8 +1202,10 @@ class _SectionPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rx = context.rx;
-    final selectedBg = onDarkFrost ? Colors.white : rx.accent;
-    final selectedFg = onDarkFrost ? const Color(0xFF111827) : rx.onAccent;
+    final mono = musicMonoAccent(context);
+    final onMono = musicMonoOnAccent(context);
+    final selectedBg = onDarkFrost ? Colors.white : mono;
+    final selectedFg = onDarkFrost ? const Color(0xFF111827) : onMono;
     final unselectedFg = onDarkFrost
         ? Colors.white.withValues(alpha: 0.92)
         : rx.textSecondary;

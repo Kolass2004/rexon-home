@@ -131,8 +131,9 @@ class _MusicSearchScreenState extends ConsumerState<MusicSearchScreen> {
       musicLibraryProvider.select((s) => s.searchHistory),
     );
 
-    return Scaffold(
-      backgroundColor: rx.bg,
+    return MusicMonoThemeScope(
+      child: Scaffold(
+        backgroundColor: rx.bg,
       body: SafeArea(
         child: Column(
           children: [
@@ -198,8 +199,19 @@ class _MusicSearchScreenState extends ConsumerState<MusicSearchScreen> {
                 itemBuilder: (_, idx) {
                   final opt = _kSearchFilters[idx];
                   final selected = _selectedFilterParams == opt.params;
+                  final mono = musicMonoAccent(context);
+                  final onMono = musicMonoOnAccent(context);
                   return FilterChip(
-                    label: Text(opt.label),
+                    selectedColor: mono,
+                    checkmarkColor: onMono,
+                    backgroundColor: rx.surface,
+                    label: Text(
+                      opt.label,
+                      style: TextStyle(
+                        color: selected ? onMono : rx.textPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                     selected: selected,
                     onSelected: (_) {
                       setState(() => _selectedFilterParams = opt.params);
@@ -305,6 +317,7 @@ class _MusicSearchScreenState extends ConsumerState<MusicSearchScreen> {
           ],
         ),
       ),
+      ),
     );
   }
 
@@ -318,7 +331,11 @@ class _MusicSearchScreenState extends ConsumerState<MusicSearchScreen> {
             child: Column(
               children: _suggestions
                   .map((s) => ListTile(
-                        leading: Icon(Icons.search_rounded, color: rx.accent, size: 20),
+                        leading: Icon(
+                          Icons.search_rounded,
+                          color: musicMonoAccent(context),
+                          size: 20,
+                        ),
                         title: Text(s, maxLines: 1, overflow: TextOverflow.ellipsis),
                         trailing: IconButton(
                           icon: Icon(Icons.north_west_rounded, size: 18, color: rx.textMuted),

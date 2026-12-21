@@ -171,7 +171,10 @@ class _YtMusicLoginScreenState extends ConsumerState<YtMusicLoginScreen> {
         bottom: _progress > 0 && _progress < 1
             ? PreferredSize(
                 preferredSize: const Size.fromHeight(3),
-                child: LinearProgressIndicator(value: _progress, color: rx.accent),
+                child: LinearProgressIndicator(
+                  value: _progress,
+                  color: Colors.white,
+                ),
               )
             : null,
       ),
@@ -261,7 +264,10 @@ Future<void> showMusicAccountSheet(BuildContext context, WidgetRef ref) async {
                           onPressed: () => ref
                               .read(musicLibraryProvider.notifier)
                               .refreshAccountProfile(),
-                          icon: Icon(Icons.sync_rounded, color: rx.accent),
+                          icon: Icon(
+                            Icons.sync_rounded,
+                            color: musicMonoAccent(ctx),
+                          ),
                         ),
                         IconButton(
                           tooltip: 'Sign out',
@@ -298,7 +304,10 @@ Future<void> showMusicAccountSheet(BuildContext context, WidgetRef ref) async {
                           title: Text(ch.name),
                           subtitle: ch.handle != null ? Text(ch.handle!) : null,
                           trailing: ch.isSelected
-                              ? Icon(Icons.check_circle_rounded, color: rx.accent)
+                              ? Icon(
+                                  Icons.check_circle_rounded,
+                                  color: musicMonoAccent(ctx),
+                                )
                               : null,
                           onTap: () {
                             Navigator.pop(ctx);

@@ -22,7 +22,9 @@ class MusicSettingsEqualizerScreen extends ConsumerWidget {
     final settings = playerState.settings;
     final ctrl = ref.read(musicPlayerProvider.notifier);
 
-    return Scaffold(
+    final mono = musicMonoAccent(context);
+    return MusicMonoThemeScope(
+      child: Scaffold(
       backgroundColor: rx.bg,
       appBar: AppBar(
         backgroundColor: rx.bg,
@@ -80,7 +82,7 @@ class MusicSettingsEqualizerScreen extends ConsumerWidget {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.equalizer_rounded, color: rx.accent),
+                    Icon(Icons.equalizer_rounded, color: mono),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
@@ -193,7 +195,7 @@ class MusicSettingsEqualizerScreen extends ConsumerWidget {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.speed_rounded, color: rx.accent),
+                    Icon(Icons.speed_rounded, color: mono),
                     const SizedBox(width: 10),
                     Text(
                       'Playback Speed',
@@ -208,7 +210,7 @@ class MusicSettingsEqualizerScreen extends ConsumerWidget {
                       style: TextStyle(
                         fontFamily: AppTheme.monoFont,
                         fontWeight: FontWeight.w700,
-                        color: rx.accent,
+                        color: mono,
                       ),
                     ),
                   ],
@@ -224,7 +226,7 @@ class MusicSettingsEqualizerScreen extends ConsumerWidget {
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    Icon(Icons.waves_rounded, color: rx.accent),
+                    Icon(Icons.waves_rounded, color: mono),
                     const SizedBox(width: 10),
                     Text(
                       'Smooth Transition Fade',
@@ -241,7 +243,7 @@ class MusicSettingsEqualizerScreen extends ConsumerWidget {
                       style: TextStyle(
                         fontFamily: AppTheme.monoFont,
                         fontWeight: FontWeight.w700,
-                        color: rx.accent,
+                        color: mono,
                       ),
                     ),
                   ],
@@ -281,7 +283,7 @@ class MusicSettingsEqualizerScreen extends ConsumerWidget {
               children: [
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.wifi_rounded, color: rx.accent),
+                  leading: Icon(Icons.wifi_rounded, color: mono),
                   title: Text(
                     'On Wi-Fi',
                     style: TextStyle(
@@ -305,7 +307,7 @@ class MusicSettingsEqualizerScreen extends ConsumerWidget {
                 const Divider(height: 1),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.signal_cellular_alt_rounded, color: rx.accent),
+                  leading: Icon(Icons.signal_cellular_alt_rounded, color: mono),
                   title: Text(
                     'Cellular',
                     style: TextStyle(
@@ -428,7 +430,7 @@ class MusicSettingsEqualizerScreen extends ConsumerWidget {
               children: [
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.lyrics_rounded, color: rx.accent),
+                  leading: Icon(Icons.lyrics_rounded, color: mono),
                   title: Text(
                     'Lyrics Sources & Order',
                     style: TextStyle(
@@ -460,6 +462,7 @@ class MusicSettingsEqualizerScreen extends ConsumerWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -564,7 +567,7 @@ class _LyricsSourcesManagerSheet extends ConsumerWidget {
                         borderRadius: BorderRadius.circular(18),
                         border: Border.all(
                           color: isOn
-                              ? rx.accent.withValues(alpha: 0.28)
+                              ? musicMonoAccent(ctx).withValues(alpha: 0.35)
                               : rx.textMuted.withValues(alpha: 0.2),
                         ),
                       ),
@@ -597,7 +600,7 @@ class _LyricsSourcesManagerSheet extends ConsumerWidget {
                                   vertical: 2,
                                 ),
                                 decoration: BoxDecoration(
-                                  color: rx.accentSoft,
+                                  color: musicMonoSoftBg(ctx),
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
@@ -605,7 +608,7 @@ class _LyricsSourcesManagerSheet extends ConsumerWidget {
                                   style: TextStyle(
                                     fontSize: 10,
                                     fontWeight: FontWeight.w700,
-                                    color: rx.accent,
+                                    color: musicMonoAccent(ctx),
                                   ),
                                 ),
                               ),
@@ -664,7 +667,7 @@ class _SectionLabel extends StatelessWidget {
         style: TextStyle(
           fontSize: 13.5,
           fontWeight: FontWeight.w800,
-          color: context.rx.accent,
+          color: musicMonoAccent(context),
         ),
       ),
     );

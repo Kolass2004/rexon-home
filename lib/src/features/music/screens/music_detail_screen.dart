@@ -171,7 +171,8 @@ class _MusicDetailScreenState extends ConsumerState<MusicDetailScreen> {
     final thumb = detail?.thumbnailUrl ?? widget.initialThumb;
     final isArtist = detail?.type == MusicBrowseType.artist;
 
-    return Scaffold(
+    return MusicMonoThemeScope(
+      child: Scaffold(
       backgroundColor: rx.bg,
       appBar: AppBar(
         backgroundColor: rx.bg,
@@ -458,6 +459,7 @@ class _MusicDetailScreenState extends ConsumerState<MusicDetailScreen> {
                       ),
                   ],
                 ),
+      ),
     );
   }
 }

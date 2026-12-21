@@ -1291,6 +1291,60 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
     const feed = MusicExploreFeed(moodsAndGenres: [tile]);
     expect(feed.copyWith(moodsAndGenres: [withArt]).moodsAndGenres.first.thumbnailUrl,
         'https://example.com/chill.jpg');
+
+    final podcastDetail = parseMusicBrowseDetail('MPSPP_paari', {
+      'contents': {
+        'twoColumnBrowseResultsRenderer': {
+          'tabs': [
+            {
+              'tabRenderer': {
+                'content': {
+                  'sectionListRenderer': {
+                    'contents': [
+                      {
+                        'musicResponsiveHeaderRenderer': {
+                          'title': {'runs': [{'text': "Paari's Voice"}]},
+                          'straplineTextOne': {'runs': [{'text': 'Vallal Media'}]},
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ],
+          'secondaryContents': {
+            'sectionListRenderer': {
+              'contents': [
+                {
+                  'musicShelfRenderer': {
+                    'contents': [
+                      {
+                        'musicMultiRowListItemRenderer': {
+                          'title': {'runs': [{'text': 'Episode 1: Intro'}]},
+                          'onTap': {'watchEndpoint': {'videoId': 'podEp123'}},
+                          'playbackProgress': {
+                            'musicPlaybackProgressRenderer': {
+                              'durationText': {'runs': [{'text': '1 hr 12 min'}]}
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    });
+    expect(podcastDetail.title, "Paari's Voice");
+    expect(podcastDetail.tracks.length, 1);
+    expect(podcastDetail.tracks.first.id, 'podEp123');
+    expect(podcastDetail.tracks.first.isPodcast, isTrue);
+    expect(podcastDetail.tracks.first.durationSeconds, 4320);
+    expect(podcastDetail.tracks.first.artistText, "Paari's Voice");
   });
 }
 

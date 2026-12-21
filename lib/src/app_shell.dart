@@ -409,7 +409,9 @@ class _FloatingShellNavBar extends StatelessWidget {
               selected: selectedIndex == 2,
               icon: Icons.music_note_outlined,
               selectedIcon: Icons.music_note_rounded,
-              badgeColor: musicPlaying ? rx.accent : null,
+              badgeColor: musicPlaying
+                  ? (isDark ? Colors.white : rx.textPrimary)
+                  : null,
               onTap: () => onSelect(2),
             ),
             _ShellNavItem(

@@ -7,6 +7,106 @@ import 'package:rexon_home/src/features/music/providers/music_library_provider.d
 import 'package:rexon_home/src/features/music/providers/music_provider.dart';
 import 'package:rexon_home/src/features/music/screens/music_detail_screen.dart';
 
+/// Monochrome BitChord accent helpers: pure white in dark mode, high-contrast ink in light mode.
+Color musicMonoAccent(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+        ? Colors.white
+        : const Color(0xFF141820);
+
+Color musicMonoOnAccent(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFF0A0D14)
+        : Colors.white;
+
+Color musicMonoSoftBg(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark
+        ? Colors.white.withValues(alpha: 0.11)
+        : Colors.black.withValues(alpha: 0.06);
+
+/// Overrides Material blue `primary`/`secondary` accents inside Music screens with monochrome white/ink.
+class MusicMonoThemeScope extends StatelessWidget {
+  final Widget child;
+
+  const MusicMonoThemeScope({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final base = Theme.of(context);
+    final isDark = base.brightness == Brightness.dark;
+    final fg = isDark ? Colors.white : const Color(0xFF141820);
+    final onFg = isDark ? const Color(0xFF0A0D14) : Colors.white;
+    final softBg = isDark
+        ? Colors.white.withValues(alpha: 0.14)
+        : Colors.black.withValues(alpha: 0.08);
+    final inactiveTrack = isDark
+        ? Colors.white.withValues(alpha: 0.22)
+        : Colors.black.withValues(alpha: 0.16);
+
+    return Theme(
+      data: base.copyWith(
+        colorScheme: base.colorScheme.copyWith(
+          primary: fg,
+          onPrimary: onFg,
+          secondary: fg,
+          onSecondary: onFg,
+          primaryContainer: softBg,
+          onPrimaryContainer: fg,
+          surfaceTint: Colors.transparent,
+        ),
+        progressIndicatorTheme: ProgressIndicatorThemeData(
+          color: fg,
+          linearTrackColor: inactiveTrack,
+        ),
+        sliderTheme: base.sliderTheme.copyWith(
+          activeTrackColor: fg,
+          inactiveTrackColor: inactiveTrack,
+          thumbColor: fg,
+          overlayColor: fg.withValues(alpha: 0.14),
+        ),
+        switchTheme: SwitchThemeData(
+          thumbColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) return onFg;
+            return isDark ? Colors.white70 : Colors.black54;
+          }),
+          trackColor: WidgetStateProperty.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) return fg;
+            return inactiveTrack;
+          }),
+          trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+        ),
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(
+            backgroundColor: fg,
+            foregroundColor: onFg,
+          ),
+        ),
+        textButtonTheme: TextButtonThemeData(
+          style: TextButton.styleFrom(foregroundColor: fg),
+        ),
+        chipTheme: base.chipTheme.copyWith(
+          selectedColor: fg,
+          checkmarkColor: onFg,
+          secondarySelectedColor: fg,
+          labelStyle: WidgetStateTextStyle.resolveWith((states) {
+            final selected = states.contains(WidgetState.selected);
+            return TextStyle(
+              color: selected
+                  ? onFg
+                  : (isDark ? Colors.white : const Color(0xFF141820)),
+              fontWeight: FontWeight.w700,
+            );
+          }),
+          secondaryLabelStyle: TextStyle(
+            color: onFg,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
 class MusicArtwork extends StatefulWidget {
   final String? url;
   final double size;
@@ -42,7 +142,6 @@ class _MusicArtworkState extends State<MusicArtwork> {
 
   @override
   Widget build(BuildContext context) {
-    final rx = context.rx;
     final desiredPx = widget.targetPx ??
         (widget.size >= 160 ? 1200 : (widget.size >= 90 ? 544 : 240));
     final primaryUrl = artworkAt(widget.url, px: desiredPx);
@@ -52,12 +151,14 @@ class _MusicArtworkState extends State<MusicArtwork> {
         ? BorderRadius.circular(widget.size / 2)
         : BorderRadius.circular(widget.radius);
 
+    final mono = musicMonoAccent(context);
+    final softBg = musicMonoSoftBg(context);
     return ClipRRect(
       borderRadius: shapeRadius,
       child: Container(
         width: widget.size,
         height: widget.size,
-        color: rx.accentSoft,
+        color: softBg,
         child: cleanUrl != null && cleanUrl.isNotEmpty
             ? Image.network(
                 cleanUrl,
@@ -73,14 +174,14 @@ class _MusicArtworkState extends State<MusicArtwork> {
                   }
                   return Icon(
                     widget.fallbackIcon,
-                    color: rx.accent,
+                    color: mono,
                     size: widget.size * 0.44,
                   );
                 },
               )
             : Icon(
                 widget.fallbackIcon,
-                color: rx.accent,
+                color: mono,
                 size: widget.size * 0.44,
               ),
       ),
@@ -130,9 +231,11 @@ class MusicTrackTile extends ConsumerWidget {
     );
 
     final isCurrent = currentTrackId == track.id;
+    final mono = musicMonoAccent(context);
+    final softBg = musicMonoSoftBg(context);
 
     return Material(
-      color: isCurrent ? rx.accentSoft.withValues(alpha: 0.55) : Colors.transparent,
+      color: isCurrent ? softBg : Colors.transparent,
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
@@ -157,7 +260,7 @@ class MusicTrackTile extends ConsumerWidget {
                             isPlaying
                                 ? Icons.graphic_eq_rounded
                                 : Icons.pause_rounded,
-                            color: rx.accent,
+                            color: mono,
                             size: 20,
                           )
                         : Text(
@@ -210,7 +313,7 @@ class MusicTrackTile extends ConsumerWidget {
                       style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: isCurrent ? FontWeight.w700 : FontWeight.w600,
-                        color: isCurrent ? rx.accent : rx.textPrimary,
+                        color: isCurrent ? mono : rx.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -272,7 +375,7 @@ class MusicTrackTile extends ConsumerWidget {
                     child: CircularProgressIndicator(
                       value: dlState.progress,
                       strokeWidth: 2,
-                      color: rx.accent,
+                      color: mono,
                     ),
                   ),
                 ),
@@ -378,7 +481,7 @@ Future<void> showMusicTrackActionsSheet(
           ),
           const Divider(height: 1),
           ListTile(
-            leading: Icon(Icons.playlist_play_rounded, color: rx.accent),
+            leading: Icon(Icons.playlist_play_rounded, color: musicMonoAccent(sheetCtx)),
             title: const Text('Play next'),
             onTap: () {
               Navigator.pop(sheetCtx);
@@ -389,7 +492,7 @@ Future<void> showMusicTrackActionsSheet(
             },
           ),
           ListTile(
-            leading: Icon(Icons.queue_music_rounded, color: rx.accent),
+            leading: Icon(Icons.queue_music_rounded, color: musicMonoAccent(sheetCtx)),
             title: const Text('Add to queue'),
             onTap: () {
               Navigator.pop(sheetCtx);
@@ -401,7 +504,7 @@ Future<void> showMusicTrackActionsSheet(
           ),
           if (!track.isLocal)
             ListTile(
-              leading: Icon(Icons.radio_rounded, color: rx.accent),
+              leading: Icon(Icons.radio_rounded, color: musicMonoAccent(sheetCtx)),
               title: const Text('Start radio'),
               onTap: () {
                 Navigator.pop(sheetCtx);
@@ -412,7 +515,7 @@ Future<void> showMusicTrackActionsSheet(
             ListTile(
               leading: Icon(
                 isDownloaded ? Icons.delete_outline_rounded : Icons.download_rounded,
-                color: isDownloaded ? rx.danger : rx.accent,
+                color: isDownloaded ? rx.danger : musicMonoAccent(sheetCtx),
               ),
               title: Text(isDownloaded ? 'Remove offline download' : 'Download offline'),
               onTap: () {
@@ -429,7 +532,7 @@ Future<void> showMusicTrackActionsSheet(
             ),
           if (!track.isLocal && lib.isYtMusicSignedIn)
             ListTile(
-              leading: Icon(Icons.playlist_add_rounded, color: rx.accent),
+              leading: Icon(Icons.playlist_add_rounded, color: musicMonoAccent(sheetCtx)),
               title: const Text('Add to playlist'),
               onTap: () {
                 Navigator.pop(sheetCtx);
@@ -520,8 +623,8 @@ Future<void> _showPickPlaylistSheet(
             const SizedBox(height: 10),
             ListTile(
               leading: CircleAvatar(
-                backgroundColor: rx.accentSoft,
-                child: Icon(Icons.add_rounded, color: rx.accent),
+                backgroundColor: musicMonoSoftBg(ctx),
+                child: Icon(Icons.add_rounded, color: musicMonoAccent(ctx)),
               ),
               title: const Text('New playlist'),
               onTap: () async {

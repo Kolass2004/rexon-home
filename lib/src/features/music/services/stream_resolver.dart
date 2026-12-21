@@ -519,6 +519,7 @@ class MusicStreamResolver {
     // 0a. Enabled Lossless Addon Servers (only when active ceiling permits addons -> Lossless)
     if (quality.permitsAddons &&
         addons.isNotEmpty &&
+        !track.isPodcast &&
         !excludeClients.contains('ADDON_ALL')) {
       for (final addon in addons) {
         if (!addon.enabled || addon.url.trim().isEmpty) continue;
@@ -560,6 +561,7 @@ class MusicStreamResolver {
     // 0b. JioSaavn high-bitrate 320kbps AAC (permitted for High & Lossless, just like BitChord)
     if (jiosaavnEnabled &&
         quality.permitsJioSaavn &&
+        !track.isPodcast &&
         !excludeClients.contains('JIOSAAVN') &&
         !preferOpus &&
         !track.id.startsWith('local_')) {

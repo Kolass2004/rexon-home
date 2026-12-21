@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -1345,6 +1346,65 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
     expect(podcastDetail.tracks.first.isPodcast, isTrue);
     expect(podcastDetail.tracks.first.durationSeconds, 4320);
     expect(podcastDetail.tracks.first.artistText, "Paari's Voice");
+  });
+
+  testWidgets('NowPlayingScreen dismisses on a single vertical swipe down', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.625;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const track = MusicTrack(
+      id: 'demo_track',
+      title: 'Aeroplane (From "Think Indie")',
+      artists: [MusicArtistRef(name: 'Paal Dabba')],
+      album: 'Think Indie',
+      durationSeconds: 168,
+    );
+
+    final container = ProviderContainer(
+      overrides: [
+        musicPlayerProvider.overrideWith(() => _TestMusicController(track)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () => unawaited(showNowPlayingModal(ctx)),
+                  child: const Text('Open Player'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Open Player'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byType(NowPlayingScreen), findsOneWidget);
+
+    // Single downward swipe in the upper player area must dismiss in one gesture.
+    await tester.drag(
+      find.text('Playing from Recents'),
+      const Offset(0, 240),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byType(NowPlayingScreen), findsNothing);
+    expect(find.text('Open Player'), findsOneWidget);
   });
 }
 

@@ -8,6 +8,7 @@ import 'package:rexon_home/src/features/email/models/email_models.dart';
 import 'package:rexon_home/src/features/email/providers/email_provider.dart';
 import 'package:rexon_home/src/features/email/screens/email_compose_screen.dart';
 import 'package:rexon_home/src/features/email/screens/email_detail_screen.dart';
+import 'package:rexon_home/src/features/email/services/sender_photo_service.dart';
 import 'package:rexon_home/src/features/email/widgets/email_sender_avatar.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
 
@@ -24,6 +25,11 @@ class _EmailInboxScreenState extends ConsumerState<EmailInboxScreen> {
   final Set<String> _selectedIds = <String>{};
   bool _showSearch = false;
   bool _batchBusy = false;
+  bool _checkedContactsAccess = false;
+  bool _hasContactsAccess = false;
+  bool _dismissedPhotoBanner = false;
+  bool _requestingPhotos = false;
+  String _lastPhotoPrefetchSig = '';
 
   bool get _isSelecting => _selectedIds.isNotEmpty;
 
@@ -37,7 +43,52 @@ class _EmailInboxScreenState extends ConsumerState<EmailInboxScreen> {
       if (auth.isSignedIn && auth.hasScopes) {
         unawaited(ref.read(emailProvider.notifier).refresh(force: false));
       }
+      unawaited(_checkContactsAccess());
     });
+  }
+
+  Future<void> _checkContactsAccess() async {
+    final auth = ref.read(googleAuthProvider);
+    final ok = await SenderPhotoService.instance.hasAnyContactsAccess(auth);
+    if (!mounted) return;
+    setState(() {
+      _checkedContactsAccess = true;
+      _hasContactsAccess = ok;
+    });
+  }
+
+  Future<void> _enableSenderPhotos() async {
+    if (_requestingPhotos) return;
+    setState(() => _requestingPhotos = true);
+    try {
+      final emails = ref
+          .read(emailProvider)
+          .messages
+          .map((m) => parseSenderEmail(m.from))
+          .where((e) => e.contains('@'))
+          .toList();
+      final ok = await SenderPhotoService.instance.requestAccessAndSync(
+        ref,
+        visibleEmails: emails,
+      );
+      if (!mounted) return;
+      setState(() {
+        _hasContactsAccess = ok;
+        _checkedContactsAccess = true;
+        _requestingPhotos = false;
+      });
+      if (!ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Grant Google Contacts or Android Contacts access to load personal sender photos.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _requestingPhotos = false);
+    }
   }
 
   void _onScroll() {
@@ -138,6 +189,24 @@ class _EmailInboxScreenState extends ConsumerState<EmailInboxScreen> {
     final notifier = ref.read(emailProvider.notifier);
     final rx = context.rx;
     final hasMail = auth.isSignedIn && auth.hasScopes;
+
+    if (hasMail && emailState.messages.isNotEmpty) {
+      final sig =
+          '${auth.hasContactsScope}::${emailState.messages.take(25).map((m) => m.id).join(",")}';
+      if (sig != _lastPhotoPrefetchSig) {
+        _lastPhotoPrefetchSig = sig;
+        final emails = emailState.messages
+            .map((m) => parseSenderEmail(m.from))
+            .where((e) => e.contains('@'))
+            .toList();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(SenderPhotoService.instance.prefetchFromRef(ref, emails));
+            unawaited(_checkContactsAccess());
+          }
+        });
+      }
+    }
 
     final visibleSelected = emailState.messages
         .where((m) => _selectedIds.contains(m.id))
@@ -361,6 +430,83 @@ class _EmailInboxScreenState extends ConsumerState<EmailInboxScreen> {
                       ],
                     ),
                   ),
+
+                  if (hasMail &&
+                      _checkedContactsAccess &&
+                      !_hasContactsAccess &&
+                      !_dismissedPhotoBanner)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+                        decoration: BoxDecoration(
+                          color: rx.accentSoft.withValues(alpha: 0.7),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.contact_mail_outlined,
+                              size: 18,
+                              color: rx.accent,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Show Gmail sender profile photos',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: rx.textPrimary,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed:
+                                  _requestingPhotos ? null : _enableSenderPhotos,
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: _requestingPhotos
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : Text(
+                                      'Allow',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: rx.accent,
+                                      ),
+                                    ),
+                            ),
+                            IconButton(
+                              icon: Icon(
+                                Icons.close_rounded,
+                                size: 17,
+                                color: rx.textMuted,
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 28,
+                                minHeight: 28,
+                              ),
+                              onPressed: () =>
+                                  setState(() => _dismissedPhotoBanner = true),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
 
                   if (emailState.error != null)
                     Padding(

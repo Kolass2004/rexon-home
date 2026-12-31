@@ -20,6 +20,7 @@ import 'package:rexon_home/src/features/cloud/models/cloud_models.dart';
 import 'package:rexon_home/src/features/drive/models/drive_models.dart';
 import 'package:rexon_home/src/features/email/models/email_models.dart';
 import 'package:rexon_home/src/features/email/providers/email_provider.dart';
+import 'package:rexon_home/src/features/email/services/sender_photo_service.dart';
 import 'package:rexon_home/src/features/email/widgets/html_email_view.dart';
 import 'package:rexon_home/src/features/hermes/models/hermes_models.dart';
 import 'package:rexon_home/src/features/home/models/home_models.dart';
@@ -839,5 +840,36 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
     expect(restoredThread!.messages.first.htmlBody.length, hugeHtml.length);
     expect(c2.read(emailProvider).messages.length, 1);
     expect(c2.read(emailProvider).messages.first.id, 'msg_huge_1');
+  });
+
+  test('ServiceLogoAvatar root domain extraction and ImageCacheService image validation', () {
+    expect(ServiceLogoAvatar.extractRootDomain('jobalert.indeed.com'), 'indeed.com');
+    expect(ServiceLogoAvatar.extractRootDomain('bounce.linkedin.com'), 'linkedin.com');
+    expect(ServiceLogoAvatar.extractRootDomain('alerts.company.co.in'), 'company.co.in');
+    expect(ServiceLogoAvatar.extractRootDomain('www.rexonspace.in'), 'rexonspace.in');
+
+    // Rejects HTML 301/404/error payloads, accepts valid PNG & ICO signatures.
+    expect(ImageCacheService.isValidRasterImageBytes('<HTML><TITLE>301</TITLE>'.codeUnits), isFalse);
+    expect(ImageCacheService.isValidRasterImageBytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 1]), isTrue);
+    expect(ImageCacheService.isValidRasterImageBytes([0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10, 0, 0, 0, 0]), isTrue);
+
+    // People API photo extraction skips default monogram URLs and picks non-default primary photo.
+    expect(
+      SenderPhotoService.extractPersonPhotoUrl({
+        'photos': [
+          {'url': 'https://lh3.googleusercontent.com/default', 'default': true},
+          {'url': 'https://lh3.googleusercontent.com/real_photo', 'metadata': {'primary': true}},
+        ],
+      }),
+      'https://lh3.googleusercontent.com/real_photo',
+    );
+    expect(
+      SenderPhotoService.extractPersonPhotoUrl({
+        'photos': [
+          {'url': 'https://lh3.googleusercontent.com/default_only', 'default': true},
+        ],
+      }),
+      isNull,
+    );
   });
 }

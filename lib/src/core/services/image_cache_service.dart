@@ -5,6 +5,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
 
+enum ImageFetchStatus {
+  hit,
+  notFound,
+  transientError,
+}
+
+class ImageFetchResult {
+  final File? file;
+  final ImageFetchStatus status;
+
+  const ImageFetchResult({
+    this.file,
+    required this.status,
+  });
+}
+
 class ImageCacheService {
   static final Dio _dio = Dio(BaseOptions(
     connectTimeout: const Duration(seconds: 10),
@@ -18,8 +34,54 @@ class ImageCacheService {
   ));
 
   static final Map<String, File> _memoryFiles = {};
-  static final Map<String, Future<File?>> _inFlight = {};
+  static final Map<String, Future<ImageFetchResult>> _inFlight = {};
   static Directory? _cacheDir;
+
+  /// Checks leading magic bytes for PNG, JPEG, GIF, WebP, BMP, or ICO.
+  static bool isValidRasterImageBytes(List<int> bytes) {
+    if (bytes.length < 12) return false;
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return true;
+    }
+    // JPEG: FF D8 FF
+    if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+      return true;
+    }
+    // GIF: GIF87a / GIF89a
+    if (bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x38) {
+      return true;
+    }
+    // WebP: RIFF....WEBP
+    if (bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return true;
+    }
+    // BMP: BM
+    if (bytes[0] == 0x42 && bytes[1] == 0x4D) {
+      return true;
+    }
+    // ICO / CUR: 00 00 01 00 or 00 00 02 00
+    if (bytes[0] == 0x00 &&
+        bytes[1] == 0x00 &&
+        (bytes[2] == 0x01 || bytes[2] == 0x02) &&
+        bytes[3] == 0x00) {
+      return true;
+    }
+    return false;
+  }
 
   static Future<Directory> _getCacheDir() async {
     if (_cacheDir != null) return _cacheDir!;
@@ -46,6 +108,16 @@ class ImageCacheService {
 
   static File? getMemoryCached(String url) => _memoryFiles[url];
 
+  static Future<void> invalidateUrl(String url) async {
+    _memoryFiles.remove(url);
+    try {
+      final dir = _cacheDir ?? await _getCacheDir();
+      final key = cacheKeyForUrl(url);
+      final file = File('${dir.path}/$key.img');
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+  }
+
   /// Clears both in-memory image caches and the on-disk image cache directory.
   static Future<void> clearAll() async {
     _memoryFiles.clear();
@@ -64,11 +136,18 @@ class ImageCacheService {
   }
 
   static Future<File?> getOrFetch(String url) async {
-    if (!url.startsWith('http')) return null;
+    final res = await getOrFetchWithStatus(url);
+    return res.file;
+  }
+
+  static Future<ImageFetchResult> getOrFetchWithStatus(String url) async {
+    if (!url.startsWith('http')) {
+      return const ImageFetchResult(status: ImageFetchStatus.notFound);
+    }
 
     final mem = _memoryFiles[url];
     if (mem != null && await mem.exists()) {
-      return mem;
+      return ImageFetchResult(file: mem, status: ImageFetchStatus.hit);
     }
 
     final existingFuture = _inFlight[url];
@@ -83,20 +162,33 @@ class ImageCacheService {
     }
   }
 
-  static Future<File?> _resolveFromDiskOrNetwork(String url) async {
+  static Future<ImageFetchResult> _resolveFromDiskOrNetwork(String url) async {
     try {
       final dir = await _getCacheDir();
       final key = cacheKeyForUrl(url);
       final file = File('${dir.path}/$key.img');
 
       if (await file.exists() && await file.length() > 0) {
-        _memoryFiles[url] = file;
-        return file;
+        final existingBytes = await file.readAsBytes();
+        if (isValidRasterImageBytes(existingBytes)) {
+          _memoryFiles[url] = file;
+          return ImageFetchResult(file: file, status: ImageFetchStatus.hit);
+        }
+        // Purge corrupt / HTML non-image files cached previously.
+        await file.delete();
       }
 
       final res = await _dio.get<List<int>>(url);
       final bytes = res.data;
-      if (bytes == null || bytes.isEmpty) return null;
+      final contentType =
+          (res.headers.value('content-type') ?? '').toLowerCase();
+      if (bytes == null ||
+          bytes.isEmpty ||
+          contentType.contains('text/html') ||
+          contentType.contains('application/json') ||
+          !isValidRasterImageBytes(bytes)) {
+        return const ImageFetchResult(status: ImageFetchStatus.notFound);
+      }
 
       final tmpFile = File('${dir.path}/$key.tmp');
       await tmpFile.writeAsBytes(bytes, flush: true);
@@ -104,9 +196,15 @@ class ImageCacheService {
       await tmpFile.rename(file.path);
 
       _memoryFiles[url] = file;
-      return file;
+      return ImageFetchResult(file: file, status: ImageFetchStatus.hit);
+    } on DioException catch (e) {
+      final code = e.response?.statusCode;
+      if (code == 404 || code == 410) {
+        return const ImageFetchResult(status: ImageFetchStatus.notFound);
+      }
+      return const ImageFetchResult(status: ImageFetchStatus.transientError);
     } catch (_) {
-      return null;
+      return const ImageFetchResult(status: ImageFetchStatus.transientError);
     }
   }
 

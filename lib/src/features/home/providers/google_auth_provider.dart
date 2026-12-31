@@ -25,10 +25,16 @@ const List<String> kGmailModifyScopes = <String>[
   'https://www.googleapis.com/auth/gmail.modify',
 ];
 
+const List<String> kGoogleContactsScopes = <String>[
+  'https://www.googleapis.com/auth/contacts.readonly',
+  'https://www.googleapis.com/auth/contacts.other.readonly',
+];
+
 const List<String> kAllGoogleScopes = <String>[
   ...kGoogleApiScopes,
   ...kGoogleDriveScopes,
   ...kGmailModifyScopes,
+  ...kGoogleContactsScopes,
 ];
 
 class GoogleAuthState {
@@ -41,6 +47,7 @@ class GoogleAuthState {
   final bool hasScopes;
   final bool hasDriveScope;
   final bool hasGmailModifyScope;
+  final bool hasContactsScope;
   final bool isBusy;
   final bool isRestoring;
   final String? error;
@@ -55,6 +62,7 @@ class GoogleAuthState {
     this.hasScopes = false,
     this.hasDriveScope = false,
     this.hasGmailModifyScope = false,
+    this.hasContactsScope = false,
     this.isBusy = false,
     this.isRestoring = true,
     this.error,
@@ -83,6 +91,7 @@ class GoogleAuthState {
     bool? hasScopes,
     bool? hasDriveScope,
     bool? hasGmailModifyScope,
+    bool? hasContactsScope,
     bool? isBusy,
     bool? isRestoring,
     String? error,
@@ -100,6 +109,8 @@ class GoogleAuthState {
       hasGmailModifyScope: clearUser
           ? false
           : (hasGmailModifyScope ?? this.hasGmailModifyScope),
+      hasContactsScope:
+          clearUser ? false : (hasContactsScope ?? this.hasContactsScope),
       isBusy: isBusy ?? this.isBusy,
       isRestoring: isRestoring ?? this.isRestoring,
       error: clearError ? null : (error ?? this.error),
@@ -141,6 +152,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       String? savedPhotoUrl;
       var savedDriveScope = false;
       var savedGmailModifyScope = false;
+      var savedContactsScope = false;
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
         if (decoded is Map<String, dynamic>) {
@@ -151,6 +163,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
           savedPhotoUrl ??= FirebaseSyncService.currentPhotoUrl;
           savedDriveScope = decoded['hasDriveScope'] == true;
           savedGmailModifyScope = decoded['hasGmailModifyScope'] == true;
+          savedContactsScope = decoded['hasContactsScope'] == true;
           if (savedEmail != null && savedEmail.isNotEmpty) {
             state = GoogleAuthState(
               email: savedEmail,
@@ -161,6 +174,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
               hasScopes: true,
               hasDriveScope: savedDriveScope,
               hasGmailModifyScope: savedGmailModifyScope,
+              hasContactsScope: savedContactsScope,
               isRestoring: false,
             );
           }
@@ -207,6 +221,19 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
           (gmailModifyToken != null && gmailModifyToken.isNotEmpty) ||
               savedGmailModifyScope;
 
+      String? contactsToken;
+      try {
+        contactsToken = await _fetchAccessToken(
+          email: savedEmail,
+          userId: savedId,
+          scopes: kGoogleContactsScopes,
+          promptIfUnauthorized: false,
+        );
+      } catch (_) {}
+      final contactsGranted =
+          (contactsToken != null && contactsToken.isNotEmpty) ||
+              savedContactsScope;
+
       var fbUid = FirebaseSyncService.currentUid;
       if (fbUid == null && accessToken != null && accessToken.isNotEmpty) {
         fbUid = await FirebaseSyncService.signInWithGoogleTokens(
@@ -243,6 +270,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
         hasScopes: accessToken != null,
         hasDriveScope: driveGranted,
         hasGmailModifyScope: gmailModifyGranted,
+        hasContactsScope: contactsGranted,
         isRestoring: false,
       );
     } catch (_) {
@@ -275,6 +303,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
     String? photoUrl,
     bool? hasDriveScope,
     bool? hasGmailModifyScope,
+    bool? hasContactsScope,
   }) async {
     try {
       await _storage.write(
@@ -287,6 +316,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
           'hasDriveScope': hasDriveScope ?? state.hasDriveScope,
           'hasGmailModifyScope':
               hasGmailModifyScope ?? state.hasGmailModifyScope,
+          'hasContactsScope': hasContactsScope ?? state.hasContactsScope,
         }),
       );
     } catch (_) {}
@@ -334,6 +364,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
     var granted = false;
     var driveGranted = false;
     var gmailModifyGranted = false;
+    var contactsGranted = false;
     String? accessToken;
     try {
       final auth =
@@ -350,6 +381,11 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       final mailModAuth = await user.authorizationClient
           .authorizationForScopes(kGmailModifyScopes);
       gmailModifyGranted = mailModAuth != null;
+    } catch (_) {}
+    try {
+      final contactsAuth = await user.authorizationClient
+          .authorizationForScopes(kGoogleContactsScopes);
+      contactsGranted = contactsAuth != null;
     } catch (_) {}
 
     final fbUid = await FirebaseSyncService.signInWithGoogleTokens(
@@ -372,6 +408,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       hasScopes: granted,
       hasDriveScope: driveGranted,
       hasGmailModifyScope: gmailModifyGranted,
+      hasContactsScope: contactsGranted,
       isBusy: false,
       clearError: true,
     );
@@ -395,6 +432,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       var granted = false;
       var driveGranted = false;
       var gmailModifyGranted = false;
+      var contactsGranted = false;
       String? accessToken;
       try {
         final existing = await account.authorizationClient
@@ -404,6 +442,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
           granted = true;
           driveGranted = true;
           gmailModifyGranted = true;
+          contactsGranted = true;
         } else {
           final auth =
               await account.authorizationClient.authorizeScopes(kAllGoogleScopes);
@@ -411,6 +450,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
           granted = true;
           driveGranted = true;
           gmailModifyGranted = true;
+          contactsGranted = true;
         }
       } catch (e) {
         final fbUid = await FirebaseSyncService.signInWithGoogleTokens(
@@ -447,7 +487,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
         unawaited(ImageCacheService.getOrFetch(resolvedPhoto));
       }
 
-      if ((driveGranted || gmailModifyGranted) &&
+      if ((driveGranted || gmailModifyGranted || contactsGranted) &&
           state.email != null &&
           state.email!.isNotEmpty) {
         await _persistAccount(
@@ -457,6 +497,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
           photoUrl: resolvedPhoto,
           hasDriveScope: driveGranted,
           hasGmailModifyScope: gmailModifyGranted,
+          hasContactsScope: contactsGranted,
         );
       }
 
@@ -470,6 +511,7 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
         hasScopes: granted,
         hasDriveScope: driveGranted,
         hasGmailModifyScope: gmailModifyGranted,
+        hasContactsScope: contactsGranted,
         isBusy: false,
         isRestoring: false,
         clearError: true,
@@ -652,6 +694,28 @@ class GoogleAuthNotifier extends StateNotifier<GoogleAuthState> {
       promptIfUnauthorized: promptIfUnauthorized,
       currentFlag: state.hasDriveScope,
       markGranted: () => state = state.copyWith(hasDriveScope: true),
+    );
+  }
+
+  /// Incrementally requests Google Contacts / Other Contacts read access for sender avatars.
+  Future<bool> authorizeContacts() {
+    if (state.isSignedIn && state.hasContactsScope) return Future.value(true);
+    return _authorizeExtraScopes(
+      kGoogleContactsScopes,
+      denialMessage: 'Google Contacts permission was not granted.',
+      onSuccessState: () => state = state.copyWith(hasContactsScope: true),
+    );
+  }
+
+  /// Returns OAuth headers for Google People API (`contacts.readonly` + `contacts.other.readonly`).
+  Future<Map<String, String>?> getContactsAuthHeaders({
+    bool promptIfUnauthorized = false,
+  }) {
+    return _getScopedAuthHeaders(
+      kGoogleContactsScopes,
+      promptIfUnauthorized: promptIfUnauthorized,
+      currentFlag: state.hasContactsScope,
+      markGranted: () => state = state.copyWith(hasContactsScope: true),
     );
   }
 

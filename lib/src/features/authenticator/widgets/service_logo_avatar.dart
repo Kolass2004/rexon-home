@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +20,42 @@ class ServiceLogoAvatar extends StatefulWidget {
     this.size = 44,
     this.circular = false,
   });
+
+  static const _multiPartTlds = <String>{
+    'co.uk',
+    'org.uk',
+    'me.uk',
+    'co.in',
+    'org.in',
+    'net.in',
+    'ac.in',
+    'gov.in',
+    'com.au',
+    'net.au',
+    'org.au',
+    'co.jp',
+    'ne.jp',
+    'or.jp',
+    'com.br',
+    'com.mx',
+    'co.nz',
+    'co.za',
+    'com.sg',
+    'com.hk',
+    'com.tw',
+  };
+
+  /// Extracts the registrable root domain (e.g. `jobalert.indeed.com` -> `indeed.com`).
+  static String extractRootDomain(String host) {
+    final clean = host.trim().toLowerCase().replaceAll(RegExp(r'^www\.'), '');
+    final parts = clean.split('.').where((p) => p.isNotEmpty).toList();
+    if (parts.length <= 2) return clean;
+    final lastTwo = '${parts[parts.length - 2]}.${parts.last}';
+    if (_multiPartTlds.contains(lastTwo) && parts.length >= 3) {
+      return '${parts[parts.length - 3]}.$lastTwo';
+    }
+    return lastTwo;
+  }
 
   @override
   State<ServiceLogoAvatar> createState() => _ServiceLogoAvatarState();
@@ -107,8 +144,11 @@ class _ServiceLogoAvatarState extends State<ServiceLogoAvatar> {
     'flipkart': 'flipkart.com',
   };
 
+  static final Set<String> _missedFaviconDomains = <String>{};
+
   File? _faviconFile;
   String? _faviconUrl;
+  String? _resolveKey;
 
   @override
   void initState() {
@@ -121,6 +161,8 @@ class _ServiceLogoAvatarState extends State<ServiceLogoAvatar> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.issuer != widget.issuer ||
         oldWidget.accountName != widget.accountName) {
+      _faviconFile = null;
+      _faviconUrl = null;
       _resolveFaviconIfNeeded();
     }
   }
@@ -300,12 +342,17 @@ class _ServiceLogoAvatarState extends State<ServiceLogoAvatar> {
   }
 
   Future<void> _resolveFaviconIfNeeded() async {
+    final key = '${widget.issuer}::${widget.accountName}';
+    _resolveKey = key;
+
     if (_resolveBrandAsset() != null) {
       if (_faviconFile != null || _faviconUrl != null) {
-        setState(() {
-          _faviconFile = null;
-          _faviconUrl = null;
-        });
+        if (mounted) {
+          setState(() {
+            _faviconFile = null;
+            _faviconUrl = null;
+          });
+        }
       }
       return;
     }
@@ -313,26 +360,63 @@ class _ServiceLogoAvatarState extends State<ServiceLogoAvatar> {
     final domain = _resolveFallbackDomain();
     if (domain == null) {
       if (_faviconFile != null || _faviconUrl != null) {
-        setState(() {
-          _faviconFile = null;
-          _faviconUrl = null;
-        });
+        if (mounted) {
+          setState(() {
+            _faviconFile = null;
+            _faviconUrl = null;
+          });
+        }
       }
       return;
     }
 
-    final url = 'https://www.google.com/s2/favicons?domain=$domain&sz=128';
-    _faviconUrl = url;
-    final mem = ImageCacheService.getMemoryCached(url);
-    if (mem != null && mem.existsSync()) {
-      setState(() => _faviconFile = mem);
-      return;
+    final rootDomain = ServiceLogoAvatar.extractRootDomain(domain);
+    final domains = <String>[
+      rootDomain,
+      if (domain != rootDomain) domain,
+    ];
+    final candidateUrls = <String>[
+      for (final d in domains) ...[
+        'https://www.google.com/s2/favicons?domain=$d&sz=128',
+        'https://icon.horse/icon/$d',
+        'https://icons.duckduckgo.com/ip3/$d.ico',
+      ],
+    ];
+
+    for (final url in candidateUrls) {
+      final mem = ImageCacheService.getMemoryCached(url);
+      if (mem != null && mem.existsSync()) {
+        if (mounted && _resolveKey == key) {
+          setState(() {
+            _faviconUrl = url;
+            _faviconFile = mem;
+          });
+        }
+        return;
+      }
     }
 
-    final fetched = await ImageCacheService.getOrFetch(url);
-    if (!mounted || _faviconUrl != url) return;
-    if (fetched != null) {
-      setState(() => _faviconFile = fetched);
+    if (_missedFaviconDomains.contains(domain)) return;
+
+    var sawTransientError = false;
+    for (final url in candidateUrls) {
+      final res = await ImageCacheService.getOrFetchWithStatus(url);
+      if (!mounted || _resolveKey != key) return;
+      if (res.file != null) {
+        setState(() {
+          _faviconUrl = url;
+          _faviconFile = res.file;
+        });
+        return;
+      }
+      if (res.status == ImageFetchStatus.transientError) {
+        sawTransientError = true;
+        break;
+      }
+    }
+
+    if (!sawTransientError) {
+      _missedFaviconDomains.add(domain);
     }
   }
 
@@ -393,6 +477,7 @@ class _ServiceLogoAvatarState extends State<ServiceLogoAvatar> {
     }
 
     if (_faviconFile != null) {
+      final activeUrl = _faviconUrl;
       return Container(
         width: widget.size,
         height: widget.size,
@@ -413,11 +498,21 @@ class _ServiceLogoAvatarState extends State<ServiceLogoAvatar> {
           child: Image.file(
             _faviconFile!,
             fit: BoxFit.contain,
+            errorBuilder: (_, _, _) {
+              if (activeUrl != null) {
+                unawaited(ImageCacheService.invalidateUrl(activeUrl));
+              }
+              return _buildMonogramBadge(boxRadius);
+            },
           ),
         ),
       );
     }
 
+    return _buildMonogramBadge(boxRadius);
+  }
+
+  Widget _buildMonogramBadge(BorderRadius boxRadius) {
     final badge = _badgeColor();
     return Container(
       width: widget.size,

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/services/image_cache_service.dart';
 import 'package:rexon_home/src/features/authenticator/widgets/service_logo_avatar.dart';
 import 'package:rexon_home/src/features/email/models/email_models.dart';
+import 'package:rexon_home/src/features/email/services/sender_photo_service.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
 
 /// Circular email sender avatar supporting:
@@ -63,11 +64,17 @@ class _EmailSenderAvatarState extends ConsumerState<EmailSenderAvatar> {
   ];
 
   File? _photoFile;
+  String? _photoUrl;
   String? _activeKey;
+  String? _lastAuthEmail;
+  String? _lastAuthPhotoUrl;
+
+  int _lastPhotoVersion = -1;
 
   @override
   void initState() {
     super.initState();
+    _seedMemoryAvatar();
     unawaited(_resolveAvatar());
   }
 
@@ -76,7 +83,53 @@ class _EmailSenderAvatarState extends ConsumerState<EmailSenderAvatar> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.fromRaw != widget.fromRaw) {
       _photoFile = null;
+      _photoUrl = null;
+      _seedMemoryAvatar();
       unawaited(_resolveAvatar());
+    }
+  }
+
+  void _seedMemoryAvatar() {
+    final senderEmail = parseSenderEmail(widget.fromRaw).toLowerCase();
+    if (senderEmail.isEmpty || !senderEmail.contains('@')) return;
+
+    final deviceFile =
+        SenderPhotoService.instance.getLocalPhotoFileSync(senderEmail);
+    if (deviceFile != null) {
+      _photoFile = deviceFile;
+      _photoUrl = null;
+      return;
+    }
+
+    final contactUrl =
+        SenderPhotoService.instance.getRemotePhotoUrlSync(senderEmail);
+    if (contactUrl != null) {
+      final mem = ImageCacheService.getMemoryCached(contactUrl);
+      if (mem != null && mem.existsSync()) {
+        _photoFile = mem;
+        _photoUrl = contactUrl;
+        return;
+      }
+    }
+
+    final auth = ref.read(googleAuthProvider);
+    if (auth.effectiveEmail.trim().toLowerCase() == senderEmail) {
+      final selfUrl = auth.effectivePhotoUrl;
+      if (selfUrl != null && selfUrl.startsWith('http')) {
+        final mem = ImageCacheService.getMemoryCached(selfUrl);
+        if (mem != null && mem.existsSync()) {
+          _photoFile = mem;
+          _photoUrl = selfUrl;
+          return;
+        }
+      }
+    }
+    final hash = md5.convert(utf8.encode(senderEmail)).toString();
+    final gravatarUrl = 'https://www.gravatar.com/avatar/$hash?d=404&s=128';
+    final mem = ImageCacheService.getMemoryCached(gravatarUrl);
+    if (mem != null && mem.existsSync()) {
+      _photoFile = mem;
+      _photoUrl = gravatarUrl;
     }
   }
 
@@ -87,39 +140,95 @@ class _EmailSenderAvatarState extends ConsumerState<EmailSenderAvatar> {
 
     if (senderEmail.isEmpty || !senderEmail.contains('@')) return;
 
-    // 1. Self Google account photo if sender matches user's own address
+    // 1. Device contact photo (ContactsContract)
+    final deviceFile =
+        SenderPhotoService.instance.getLocalPhotoFileSync(senderEmail);
+    if (deviceFile != null) {
+      if (mounted && _activeKey == key) {
+        setState(() {
+          _photoFile = deviceFile;
+          _photoUrl = null;
+        });
+      }
+      return;
+    }
+
+    // 2. Google People API resolved contact/correspondent photo URL
+    final contactUrl =
+        SenderPhotoService.instance.getRemotePhotoUrlSync(senderEmail);
+    if (contactUrl != null && contactUrl.startsWith('http')) {
+      final mem = ImageCacheService.getMemoryCached(contactUrl);
+      if (mem != null && mem.existsSync()) {
+        if (mounted && _activeKey == key) {
+          setState(() {
+            _photoFile = mem;
+            _photoUrl = contactUrl;
+          });
+        }
+        return;
+      }
+      final res = await ImageCacheService.getOrFetchWithStatus(contactUrl);
+      if (mounted && _activeKey == key && res.file != null) {
+        setState(() {
+          _photoFile = res.file;
+          _photoUrl = contactUrl;
+        });
+        return;
+      }
+    }
+
+    // 3. Self Google account photo if sender matches user's own address
     final auth = ref.read(googleAuthProvider);
+    _lastAuthEmail = auth.effectiveEmail;
+    _lastAuthPhotoUrl = auth.effectivePhotoUrl;
     if (auth.effectiveEmail.trim().toLowerCase() == senderEmail) {
       final selfUrl = auth.effectivePhotoUrl;
       if (selfUrl != null && selfUrl.startsWith('http')) {
         final mem = ImageCacheService.getMemoryCached(selfUrl);
         if (mem != null && mem.existsSync()) {
-          if (mounted && _activeKey == key) setState(() => _photoFile = mem);
+          if (mounted && _activeKey == key) {
+            setState(() {
+              _photoFile = mem;
+              _photoUrl = selfUrl;
+            });
+          }
           return;
         }
-        final fetched = await ImageCacheService.getOrFetch(selfUrl);
-        if (mounted && _activeKey == key && fetched != null) {
-          setState(() => _photoFile = fetched);
+        final res = await ImageCacheService.getOrFetchWithStatus(selfUrl);
+        if (mounted && _activeKey == key && res.file != null) {
+          setState(() {
+            _photoFile = res.file;
+            _photoUrl = selfUrl;
+          });
           return;
         }
       }
     }
 
-    // 2. Gravatar profile photo (`d=404` returns cleanly without placeholder)
+    // 4. Gravatar profile photo (`d=404` returns cleanly without placeholder)
     if (!_missedGravatarEmails.contains(senderEmail)) {
       final hash = md5.convert(utf8.encode(senderEmail)).toString();
       final gravatarUrl = 'https://www.gravatar.com/avatar/$hash?d=404&s=128';
       final mem = ImageCacheService.getMemoryCached(gravatarUrl);
       if (mem != null && mem.existsSync()) {
-        if (mounted && _activeKey == key) setState(() => _photoFile = mem);
+        if (mounted && _activeKey == key) {
+          setState(() {
+            _photoFile = mem;
+            _photoUrl = gravatarUrl;
+          });
+        }
         return;
       }
-      final fetched = await ImageCacheService.getOrFetch(gravatarUrl);
+      final res = await ImageCacheService.getOrFetchWithStatus(gravatarUrl);
       if (!mounted || _activeKey != key) return;
-      if (fetched != null) {
-        setState(() => _photoFile = fetched);
+      if (res.file != null) {
+        setState(() {
+          _photoFile = res.file;
+          _photoUrl = gravatarUrl;
+        });
         return;
-      } else {
+      } else if (res.status == ImageFetchStatus.notFound) {
+        // Only suppress retries on genuine 404, never on transient offline failures.
         _missedGravatarEmails.add(senderEmail);
       }
     }
@@ -127,11 +236,28 @@ class _EmailSenderAvatarState extends ConsumerState<EmailSenderAvatar> {
 
   @override
   Widget build(BuildContext context) {
+    final authEmail =
+        ref.watch(googleAuthProvider.select((s) => s.effectiveEmail));
+    final authPhoto =
+        ref.watch(googleAuthProvider.select((s) => s.effectivePhotoUrl));
+    final photoVer = ref.watch(senderPhotoVersionProvider);
+    if (authEmail != _lastAuthEmail ||
+        authPhoto != _lastAuthPhotoUrl ||
+        photoVer != _lastPhotoVersion) {
+      _lastAuthEmail = authEmail;
+      _lastAuthPhotoUrl = authPhoto;
+      _lastPhotoVersion = photoVer;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_resolveAvatar());
+      });
+    }
+
     final size = widget.size;
     final senderName = parseSenderName(widget.fromRaw);
     final senderEmail = parseSenderEmail(widget.fromRaw).toLowerCase();
 
     if (_photoFile != null) {
+      final activeUrl = _photoUrl;
       return ClipOval(
         child: Image.file(
           _photoFile!,
@@ -139,7 +265,12 @@ class _EmailSenderAvatarState extends ConsumerState<EmailSenderAvatar> {
           height: size,
           fit: BoxFit.cover,
           filterQuality: FilterQuality.medium,
-          errorBuilder: (_, _, _) => _buildFallback(senderName, senderEmail),
+          errorBuilder: (_, _, _) {
+            if (activeUrl != null) {
+              unawaited(ImageCacheService.invalidateUrl(activeUrl));
+            }
+            return _buildFallback(senderName, senderEmail);
+          },
         ),
       );
     }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show DateFormat;
@@ -8,6 +9,7 @@ import 'package:rexon_home/src/features/authenticator/screens/totp_home_screen.d
 import 'package:rexon_home/src/features/email/models/email_models.dart';
 import 'package:rexon_home/src/features/email/screens/email_detail_screen.dart';
 import 'package:rexon_home/src/features/email/screens/email_inbox_screen.dart';
+import 'package:rexon_home/src/features/email/services/sender_photo_service.dart';
 import 'package:rexon_home/src/features/email/widgets/email_sender_avatar.dart';
 import 'package:rexon_home/src/features/hermes/screens/hermes_chat_screen.dart';
 import 'package:rexon_home/src/features/home/models/home_models.dart';
@@ -141,6 +143,18 @@ class HomeScreen extends ConsumerWidget {
     final rx = context.rx;
     final isDark = context.isDark;
     final now = DateTime.now();
+
+    if (home.mails.isNotEmpty) {
+      final emails = home.mails
+          .map((m) => parseSenderEmail(m.from))
+          .where((e) => e.contains('@'))
+          .toList();
+      if (emails.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          unawaited(SenderPhotoService.instance.prefetchFromRef(ref, emails));
+        });
+      }
+    }
 
     final ongoingCount = home.events
         .where((e) => e.lifecycleAt(now) == EventLifecycle.ongoing)

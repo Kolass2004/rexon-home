@@ -5,11 +5,13 @@ import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.ContactsContract
 import android.provider.OpenableColumns
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -97,6 +99,19 @@ class MainActivity : FlutterFragmentActivity() {
 
   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
     super.configureFlutterEngine(flutterEngine)
+
+    MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rexon_home/contacts")
+        .setMethodCallHandler { call, result ->
+          if (call.method == "lookupEmailPhotos") {
+            val emails = call.argument<List<String>>("emails") ?: emptyList()
+            syncExecutor.execute {
+              val resolved = resolveContactPhotosByEmail(emails)
+              runOnUiThread { result.success(resolved) }
+            }
+          } else {
+            result.notImplemented()
+          }
+        }
 
     MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "rexon_home/gmail")
         .setMethodCallHandler { call, result ->
@@ -811,5 +826,89 @@ class MainActivity : FlutterFragmentActivity() {
         }
       } catch (_: Exception) {}
     }
+  }
+
+  private fun resolveContactPhotosByEmail(emails: List<String>): Map<String, String> {
+    if (emails.isEmpty()) return emptyMap()
+    if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.READ_CONTACTS) !=
+        PackageManager.PERMISSION_GRANTED) {
+      return emptyMap()
+    }
+    val wanted = emails.map { it.trim().lowercase() }.filter { it.contains("@") }.toSet()
+    if (wanted.isEmpty()) return emptyMap()
+
+    val out = HashMap<String, String>()
+    val photoDir = File(cacheDir, "contact_photos").apply { mkdirs() }
+    try {
+      val projection =
+          arrayOf(
+              ContactsContract.CommonDataKinds.Email.ADDRESS,
+              ContactsContract.CommonDataKinds.Email.CONTACT_ID,
+              ContactsContract.CommonDataKinds.Email.PHOTO_THUMBNAIL_URI,
+              ContactsContract.CommonDataKinds.Email.PHOTO_URI,
+          )
+      contentResolver
+          .query(ContactsContract.CommonDataKinds.Email.CONTENT_URI, projection, null, null, null)
+          ?.use { cursor ->
+            val addrIdx =
+                cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.ADDRESS)
+            val idIdx =
+                cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.CONTACT_ID)
+            val thumbIdx =
+                cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.PHOTO_THUMBNAIL_URI)
+            val photoIdx =
+                cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.PHOTO_URI)
+            while (cursor.moveToNext()) {
+              val email =
+                  (if (addrIdx >= 0) cursor.getString(addrIdx) else null)?.trim()?.lowercase()
+                      ?: continue
+              if (!wanted.contains(email) || out.containsKey(email)) continue
+
+              val thumbStr = if (thumbIdx >= 0) cursor.getString(thumbIdx) else null
+              val photoStr = if (photoIdx >= 0) cursor.getString(photoIdx) else null
+              val contactId = if (idIdx >= 0) cursor.getLong(idIdx) else -1L
+              val target = File(photoDir, "${email.hashCode().toUInt().toString(16)}.img")
+
+              var saved = false
+              val uriStr = photoStr ?: thumbStr
+              if (!uriStr.isNullOrEmpty()) {
+                try {
+                  contentResolver.openInputStream(Uri.parse(uriStr))?.use { input ->
+                    val bytes = input.readBytes()
+                    if (bytes.isNotEmpty()) {
+                      target.writeBytes(bytes)
+                      saved = true
+                    }
+                  }
+                } catch (_: Exception) {}
+              }
+              if (!saved && contactId >= 0L) {
+                try {
+                  val contactUri =
+                      android.content.ContentUris.withAppendedId(
+                          ContactsContract.Contacts.CONTENT_URI,
+                          contactId,
+                      )
+                  ContactsContract.Contacts.openContactPhotoInputStream(
+                          contentResolver,
+                          contactUri,
+                          true,
+                      )
+                      ?.use { input ->
+                        val bytes = input.readBytes()
+                        if (bytes.isNotEmpty()) {
+                          target.writeBytes(bytes)
+                          saved = true
+                        }
+                      }
+                } catch (_: Exception) {}
+              }
+              if (saved && target.exists() && target.length() > 0L) {
+                out[email] = target.absolutePath
+              }
+            }
+          }
+    } catch (_: Exception) {}
+    return out
   }
 }

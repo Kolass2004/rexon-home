@@ -370,6 +370,7 @@ class HomeNotifier extends StateNotifier<HomeState> {
 
   Future<void> syncBackgroundConfig() async {
     final authState = _ref.read(googleAuthProvider);
+    if (authState.isRestoring) return;
     final bgEnabled = _ref.read(settingsProvider.select((s) => s.bgSyncEnabled));
     final email =
         (authState.isSignedIn && authState.hasScopes)

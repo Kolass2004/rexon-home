@@ -42,13 +42,18 @@ class EmailAttachment {
 
   bool get isImage => mimeType.toLowerCase().startsWith('image/');
 
-  Map<String, dynamic> toJson() => {
+  Map<String, dynamic> toJson({bool includeInlineData = false}) => {
         'attachmentId': attachmentId,
         'filename': filename,
         'mimeType': mimeType,
         'sizeBytes': sizeBytes,
         if (contentId != null) 'contentId': contentId,
         if (isInline) 'isInline': true,
+        if (includeInlineData &&
+            inlineDataBase64Url != null &&
+            inlineDataBase64Url!.isNotEmpty &&
+            inlineDataBase64Url!.length <= 512 * 1024)
+          'inlineDataBase64Url': inlineDataBase64Url,
       };
 
   factory EmailAttachment.fromJson(Map<String, dynamic> json) {
@@ -59,6 +64,7 @@ class EmailAttachment {
       sizeBytes: (json['sizeBytes'] as num?)?.toInt() ?? 0,
       contentId: json['contentId'] as String?,
       isInline: json['isInline'] == true,
+      inlineDataBase64Url: json['inlineDataBase64Url'] as String?,
     );
   }
 }
@@ -216,7 +222,9 @@ class EmailMessage {
         if (includeBody && htmlBody.isNotEmpty) 'htmlBody': htmlBody,
         'receivedAt': receivedAt?.toIso8601String(),
         'labelIds': labelIds,
-        'attachments': attachments.map((a) => a.toJson()).toList(),
+        'attachments': [
+          for (final a in attachments) a.toJson(includeInlineData: includeBody),
+        ],
       };
 
   factory EmailMessage.fromCacheJson(Map<String, dynamic> json) {

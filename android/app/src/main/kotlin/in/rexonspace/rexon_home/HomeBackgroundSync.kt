@@ -38,6 +38,8 @@ object HomeBackgroundSync {
   private const val KEY_ENABLED = "sync_enabled"
   private const val KEY_EMAIL = "account_email"
   private const val KEY_SEEN_MAILS = "seen_mail_ids"
+  private const val KEY_SEEN_MAIL_ORDER = "seen_mail_order_json"
+  private const val KEY_MAIL_WATERMARK_MS = "mail_watermark_ms"
   private const val KEY_MAIL_SEEDED = "mail_seeded"
   private const val KEY_CAL_SEEDED = "cal_seeded"
   private const val KEY_NOTIFIED_EVENTS = "notified_event_keys"
@@ -63,12 +65,42 @@ object HomeBackgroundSync {
   private const val REQ_EVENT_WAKE = 1002
   private const val ONE_MINUTE_MS = 60L * 1000L
   private const val THIRTY_MINUTES_MS = 30L * 60L * 1000L
+  private const val MAX_SEEN_MAIL_IDS = 300
+  private val syncLock = Any()
 
   private val SCOPES =
       listOf(
           Scope("https://www.googleapis.com/auth/calendar.readonly"),
           Scope("https://www.googleapis.com/auth/gmail.readonly"),
       )
+
+  private fun loadOrderedSeenMailIds(prefs: android.content.SharedPreferences): LinkedHashSet<String> {
+    val result = LinkedHashSet<String>()
+    val jsonRaw = prefs.getString(KEY_SEEN_MAIL_ORDER, null)
+    if (!jsonRaw.isNullOrEmpty()) {
+      try {
+        val arr = JSONArray(jsonRaw)
+        for (i in 0 until arr.length()) {
+          val id = arr.optString(i, "")
+          if (id.isNotEmpty()) result.add(id)
+        }
+      } catch (_: Exception) {}
+    }
+    // Migrate legacy unordered StringSet once without dropping entries.
+    val legacy = prefs.getStringSet(KEY_SEEN_MAILS, null)
+    if (!legacy.isNullOrEmpty()) {
+      for (id in legacy) {
+        if (id.isNotEmpty()) result.add(id)
+      }
+    }
+    return result
+  }
+
+  private fun trimOrderedIds(ids: LinkedHashSet<String>, limit: Int): List<String> {
+    if (ids.size <= limit) return ids.toList()
+    val list = ids.toList()
+    return list.subList(list.size - limit, list.size)
+  }
 
   fun configure(
       context: Context,
@@ -78,57 +110,67 @@ object HomeBackgroundSync {
       seedEndedEventKeys: List<String>?,
       seedBlogIds: List<String>? = null,
   ) {
-    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val prevEmail = prefs.getString(KEY_EMAIL, null)
-    val accountChanged = !email.isNullOrEmpty() && prevEmail != null && prevEmail != email
+    synchronized(syncLock) {
+      val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      val prevEmail = prefs.getString(KEY_EMAIL, null)
+      val accountChanged = !email.isNullOrEmpty() && prevEmail != null && prevEmail != email
 
-    val seenMails =
-        if (accountChanged) mutableSetOf()
-        else prefs.getStringSet(KEY_SEEN_MAILS, emptySet())?.toMutableSet() ?: mutableSetOf()
-    val notifiedEvents =
-        if (accountChanged) mutableSetOf()
-        else prefs.getStringSet(KEY_NOTIFIED_EVENTS, emptySet())?.toMutableSet() ?: mutableSetOf()
-    val seenBlogs =
-        prefs.getStringSet(KEY_SEEN_BLOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
+      val seenMails =
+          if (accountChanged) LinkedHashSet<String>()
+          else loadOrderedSeenMailIds(prefs)
+      val notifiedEvents =
+          if (accountChanged) mutableSetOf()
+          else prefs.getStringSet(KEY_NOTIFIED_EVENTS, emptySet())?.toMutableSet() ?: mutableSetOf()
+      val seenBlogs =
+          prefs.getStringSet(KEY_SEEN_BLOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
 
-    var mailSeeded = if (accountChanged) false else prefs.getBoolean(KEY_MAIL_SEEDED, false)
-    var calSeeded = if (accountChanged) false else prefs.getBoolean(KEY_CAL_SEEDED, false)
-    var blogSeeded = prefs.getBoolean(KEY_BLOG_SEEDED, false)
+      var mailSeeded = if (accountChanged) false else prefs.getBoolean(KEY_MAIL_SEEDED, false)
+      var mailWatermarkMs = if (accountChanged) 0L else prefs.getLong(KEY_MAIL_WATERMARK_MS, 0L)
+      var calSeeded = if (accountChanged) false else prefs.getBoolean(KEY_CAL_SEEDED, false)
+      var blogSeeded = prefs.getBoolean(KEY_BLOG_SEEDED, false)
 
-    if (!seedMailIds.isNullOrEmpty()) {
-      seenMails.addAll(seedMailIds)
-      mailSeeded = true
-    }
-    if (!seedEndedEventKeys.isNullOrEmpty()) {
-      notifiedEvents.addAll(seedEndedEventKeys)
-      calSeeded = true
-    }
-    if (!seedBlogIds.isNullOrEmpty()) {
-      seenBlogs.addAll(seedBlogIds)
-      blogSeeded = true
-    }
+      if (!seedMailIds.isNullOrEmpty()) {
+        for (id in seedMailIds) {
+          if (id.isNotEmpty()) seenMails.add(id)
+        }
+        mailSeeded = true
+        if (mailWatermarkMs <= 0L) {
+          mailWatermarkMs = System.currentTimeMillis()
+        }
+      }
+      if (!seedEndedEventKeys.isNullOrEmpty()) {
+        notifiedEvents.addAll(seedEndedEventKeys)
+        calSeeded = true
+      }
+      if (!seedBlogIds.isNullOrEmpty()) {
+        seenBlogs.addAll(seedBlogIds)
+        blogSeeded = true
+      }
 
-    val trimmedMails = seenMails.toList().takeLast(120).toSet()
-    val trimmedEvents = notifiedEvents.toList().takeLast(120).toSet()
-    val trimmedBlogs = seenBlogs.toList().takeLast(150).toSet()
+      val trimmedMails = trimOrderedIds(seenMails, MAX_SEEN_MAIL_IDS)
+      val trimmedEvents = notifiedEvents.toList().takeLast(120).toSet()
+      val trimmedBlogs = seenBlogs.toList().takeLast(150).toSet()
 
-    prefs
-        .edit()
-        .putBoolean(KEY_ENABLED, enabled)
-        .putString(KEY_EMAIL, email)
-        .putStringSet(KEY_SEEN_MAILS, trimmedMails)
-        .putStringSet(KEY_NOTIFIED_EVENTS, trimmedEvents)
-        .putStringSet(KEY_SEEN_BLOGS, trimmedBlogs)
-        .putBoolean(KEY_MAIL_SEEDED, mailSeeded)
-        .putBoolean(KEY_CAL_SEEDED, calSeeded)
-        .putBoolean(KEY_BLOG_SEEDED, blogSeeded)
-        .apply()
+      prefs
+          .edit()
+          .putBoolean(KEY_ENABLED, enabled)
+          .putString(KEY_EMAIL, email)
+          .putString(KEY_SEEN_MAIL_ORDER, JSONArray(trimmedMails).toString())
+          .remove(KEY_SEEN_MAILS)
+          .putLong(KEY_MAIL_WATERMARK_MS, mailWatermarkMs)
+          .putStringSet(KEY_NOTIFIED_EVENTS, trimmedEvents)
+          .putStringSet(KEY_SEEN_BLOGS, trimmedBlogs)
+          .putBoolean(KEY_MAIL_SEEDED, mailSeeded)
+          .putBoolean(KEY_CAL_SEEDED, calSeeded)
+          .putBoolean(KEY_BLOG_SEEDED, blogSeeded)
+          .commit()
 
-    if (enabled) {
-      ensureChannels(context)
-      scheduleAlarm(context, REQ_PERIODIC_SYNC, System.currentTimeMillis() + ONE_MINUTE_MS)
-    } else {
-      cancelAlarms(context)
+      if (enabled) {
+        ensureChannels(context)
+        scheduleAlarm(context, REQ_PERIODIC_SYNC, System.currentTimeMillis() + ONE_MINUTE_MS)
+      } else {
+        cancelAlarms(context)
+      }
     }
   }
 
@@ -139,39 +181,51 @@ object HomeBackgroundSync {
       blogIds: List<String> = emptyList(),
       hermesCronIds: List<String> = emptyList(),
   ) {
-    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val seenMails = prefs.getStringSet(KEY_SEEN_MAILS, emptySet())?.toMutableSet() ?: mutableSetOf()
-    val notifiedEvents =
-        prefs.getStringSet(KEY_NOTIFIED_EVENTS, emptySet())?.toMutableSet() ?: mutableSetOf()
-    val seenBlogs =
-        prefs.getStringSet(KEY_SEEN_BLOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
-    val seenCrons =
-        prefs.getStringSet(KEY_SEEN_HERMES_CRONS, emptySet())?.toMutableSet() ?: mutableSetOf()
+    synchronized(syncLock) {
+      val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      val seenMails = loadOrderedSeenMailIds(prefs)
+      val notifiedEvents =
+          prefs.getStringSet(KEY_NOTIFIED_EVENTS, emptySet())?.toMutableSet() ?: mutableSetOf()
+      val seenBlogs =
+          prefs.getStringSet(KEY_SEEN_BLOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
+      val seenCrons =
+          prefs.getStringSet(KEY_SEEN_HERMES_CRONS, emptySet())?.toMutableSet() ?: mutableSetOf()
 
-    if (mailIds.isNotEmpty()) {
-      seenMails.addAll(mailIds)
-    }
-    if (endedEventKeys.isNotEmpty()) {
-      notifiedEvents.addAll(endedEventKeys)
-    }
-    if (blogIds.isNotEmpty()) {
-      seenBlogs.addAll(blogIds)
-    }
-    if (hermesCronIds.isNotEmpty()) {
-      seenCrons.addAll(hermesCronIds)
-    }
+      var mailWatermarkMs = prefs.getLong(KEY_MAIL_WATERMARK_MS, 0L)
+      if (mailIds.isNotEmpty()) {
+        for (id in mailIds) {
+          if (id.isNotEmpty()) seenMails.add(id)
+        }
+        if (mailWatermarkMs <= 0L) {
+          mailWatermarkMs = System.currentTimeMillis()
+        }
+      }
+      if (endedEventKeys.isNotEmpty()) {
+        notifiedEvents.addAll(endedEventKeys)
+      }
+      if (blogIds.isNotEmpty()) {
+        seenBlogs.addAll(blogIds)
+      }
+      if (hermesCronIds.isNotEmpty()) {
+        seenCrons.addAll(hermesCronIds)
+      }
 
-    prefs
-        .edit()
-        .putStringSet(KEY_SEEN_MAILS, seenMails.toList().takeLast(120).toSet())
-        .putStringSet(KEY_NOTIFIED_EVENTS, notifiedEvents.toList().takeLast(120).toSet())
-        .putStringSet(KEY_SEEN_BLOGS, seenBlogs.toList().takeLast(150).toSet())
-        .putStringSet(KEY_SEEN_HERMES_CRONS, seenCrons.toList().takeLast(150).toSet())
-        .putBoolean(KEY_MAIL_SEEDED, prefs.getBoolean(KEY_MAIL_SEEDED, false) || mailIds.isNotEmpty())
-        .putBoolean(KEY_CAL_SEEDED, prefs.getBoolean(KEY_CAL_SEEDED, false) || endedEventKeys.isNotEmpty())
-        .putBoolean(KEY_BLOG_SEEDED, prefs.getBoolean(KEY_BLOG_SEEDED, false) || blogIds.isNotEmpty())
-        .putBoolean(KEY_HERMES_CRON_SEEDED, prefs.getBoolean(KEY_HERMES_CRON_SEEDED, false) || hermesCronIds.isNotEmpty())
-        .apply()
+      val trimmedMails = trimOrderedIds(seenMails, MAX_SEEN_MAIL_IDS)
+
+      prefs
+          .edit()
+          .putString(KEY_SEEN_MAIL_ORDER, JSONArray(trimmedMails).toString())
+          .remove(KEY_SEEN_MAILS)
+          .putLong(KEY_MAIL_WATERMARK_MS, mailWatermarkMs)
+          .putStringSet(KEY_NOTIFIED_EVENTS, notifiedEvents.toList().takeLast(120).toSet())
+          .putStringSet(KEY_SEEN_BLOGS, seenBlogs.toList().takeLast(150).toSet())
+          .putStringSet(KEY_SEEN_HERMES_CRONS, seenCrons.toList().takeLast(150).toSet())
+          .putBoolean(KEY_MAIL_SEEDED, prefs.getBoolean(KEY_MAIL_SEEDED, false) || mailIds.isNotEmpty())
+          .putBoolean(KEY_CAL_SEEDED, prefs.getBoolean(KEY_CAL_SEEDED, false) || endedEventKeys.isNotEmpty())
+          .putBoolean(KEY_BLOG_SEEDED, prefs.getBoolean(KEY_BLOG_SEEDED, false) || blogIds.isNotEmpty())
+          .putBoolean(KEY_HERMES_CRON_SEEDED, prefs.getBoolean(KEY_HERMES_CRON_SEEDED, false) || hermesCronIds.isNotEmpty())
+          .commit()
+    }
   }
 
   fun configureHermes(context: Context, baseUrl: String, apiKey: String) {
@@ -228,13 +282,13 @@ object HomeBackgroundSync {
     }
   }
 
-  fun runSyncNow(context: Context): Boolean {
+  fun runSyncNow(context: Context): Boolean = synchronized(syncLock) {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val enabled = prefs.getBoolean(KEY_ENABLED, false)
     val email = prefs.getString(KEY_EMAIL, null)
     if (!enabled) {
       cancelAlarms(context)
-      return false
+      return@synchronized false
     }
 
     ensureChannels(context)
@@ -298,7 +352,7 @@ object HomeBackgroundSync {
     try {
       RexonWidgets.updateAllWidgets(context)
     } catch (_: Exception) {}
-    return anySuccess
+    return@synchronized anySuccess
   }
 
   private fun fetchSilentToken(context: Context, email: String): String? {
@@ -473,27 +527,60 @@ object HomeBackgroundSync {
       accountEmail: String,
       nowMs: Long,
   ) {
-    val startOfToday = Calendar.getInstance().apply {
-      timeInMillis = nowMs
-      set(Calendar.HOUR_OF_DAY, 0)
-      set(Calendar.MINUTE, 0)
-      set(Calendar.SECOND, 0)
-      set(Calendar.MILLISECOND, 0)
-    }
-    val startOfTodayMs = startOfToday.timeInMillis
-    val afterSeconds = startOfTodayMs / 1000L
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val seen = loadOrderedSeenMailIds(prefs)
+    val seeded = prefs.getBoolean(KEY_MAIL_SEEDED, false)
+    var watermarkMs = prefs.getLong(KEY_MAIL_WATERMARK_MS, 0L)
 
+    // Establish a clean high-water mark baseline on first sync / upgrade without
+    // flooding notifications for existing unread messages.
+    if (!seeded || watermarkMs <= 0L) {
+      val baselineUrl =
+          "https://www.googleapis.com/gmail/v1/users/me/messages" +
+              "?maxResults=25&q=${URLEncoder.encode("in:inbox", "UTF-8")}"
+      val baseBody = httpGetJson(baselineUrl, token) ?: return
+      val baseMsgs = JSONObject(baseBody).optJSONArray("messages") ?: JSONArray()
+      val baseIds = mutableListOf<String>()
+      for (i in 0 until baseMsgs.length()) {
+        val id = baseMsgs.optJSONObject(i)?.optString("id", "") ?: ""
+        if (id.isNotEmpty()) baseIds.add(id)
+      }
+      var newestMs = nowMs
+      if (baseIds.isNotEmpty()) {
+        val topDetailUrl =
+            "https://www.googleapis.com/gmail/v1/users/me/messages/${baseIds.first()}?format=minimal"
+        val topDetail = httpGetJson(topDetailUrl, token)
+        if (topDetail != null) {
+          val internalMs = JSONObject(topDetail).optString("internalDate", "").toLongOrNull()
+          if (internalMs != null && internalMs > newestMs) {
+            newestMs = internalMs
+          }
+        }
+      }
+      // Seed oldest-to-newest so trimming preserves the most recent IDs.
+      for (id in baseIds.asReversed()) {
+        seen.add(id)
+      }
+      val trimmed = trimOrderedIds(seen, MAX_SEEN_MAIL_IDS)
+      prefs
+          .edit()
+          .putString(KEY_SEEN_MAIL_ORDER, JSONArray(trimmed).toString())
+          .remove(KEY_SEEN_MAILS)
+          .putLong(KEY_MAIL_WATERMARK_MS, max(watermarkMs, newestMs))
+          .putBoolean(KEY_MAIL_SEEDED, true)
+          .commit()
+      return
+    }
+
+    // Query strictly recent unread inbox mail near the high-water mark (2 min buffer for indexing).
+    val queryAfterSec = max(0L, (watermarkMs - 120_000L) / 1000L)
     val listUrl =
         "https://www.googleapis.com/gmail/v1/users/me/messages" +
-            "?maxResults=10&q=${URLEncoder.encode("in:inbox after:$afterSeconds", "UTF-8")}"
+            "?maxResults=25&q=${URLEncoder.encode("in:inbox is:unread after:$queryAfterSec", "UTF-8")}"
 
     val listBody = httpGetJson(listUrl, token) ?: return
     val listRoot = JSONObject(listBody)
     val msgs = listRoot.optJSONArray("messages") ?: return
-
-    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val seen = prefs.getStringSet(KEY_SEEN_MAILS, emptySet())?.toMutableSet() ?: mutableSetOf()
-    val seeded = prefs.getBoolean(KEY_MAIL_SEEDED, false)
 
     val fetchedIds = mutableListOf<String>()
     for (i in 0 until msgs.length()) {
@@ -501,25 +588,46 @@ object HomeBackgroundSync {
       if (id.isNotEmpty()) fetchedIds.add(id)
     }
 
-    if (!seeded) {
-      seen.addAll(fetchedIds)
-      prefs
-          .edit()
-          .putStringSet(KEY_SEEN_MAILS, seen.toList().takeLast(120).toSet())
-          .putBoolean(KEY_MAIL_SEEDED, true)
-          .apply()
-      return
-    }
+    // Skip anything already seen and inspect remaining candidates.
+    val candidates = fetchedIds.filter { !seen.contains(it) }
+    var nextWatermarkMs = watermarkMs
+    data class NewMailAlert(
+        val id: String,
+        val threadId: String,
+        val sender: String,
+        val subject: String,
+        val internalMs: Long,
+    )
+    val newAlerts = mutableListOf<NewMailAlert>()
 
-    val newIds = fetchedIds.filter { !seen.contains(it) }
-    for (id in newIds.take(4)) {
+    for (id in candidates) {
       val detailUrl =
           "https://www.googleapis.com/gmail/v1/users/me/messages/$id" +
               "?format=metadata&metadataHeaders=Subject&metadataHeaders=From"
       val detailBody = httpGetJson(detailUrl, token) ?: continue
       val data = JSONObject(detailBody)
-      val internalMs = data.optString("internalDate", "").toLongOrNull()
-      if (internalMs != null && internalMs < startOfTodayMs) continue
+
+      // Mark seen once metadata is successfully read so we never re-check on future ticks.
+      seen.add(id)
+
+      val internalMs = data.optString("internalDate", "").toLongOrNull() ?: continue
+      if (internalMs > nextWatermarkMs) {
+        nextWatermarkMs = internalMs
+      }
+
+      // Only notify if the message actually arrived AFTER our high-water mark.
+      if (internalMs <= watermarkMs) continue
+
+      val labelArr = data.optJSONArray("labelIds") ?: JSONArray()
+      var hasInbox = false
+      var isUnread = false
+      for (li in 0 until labelArr.length()) {
+        when (labelArr.optString(li)) {
+          "INBOX" -> hasInbox = true
+          "UNREAD" -> isUnread = true
+        }
+      }
+      if (!hasInbox || !isUnread) continue
 
       val threadId = data.optString("threadId", id).ifEmpty { id }
       val payload = data.optJSONObject("payload")
@@ -540,9 +648,14 @@ object HomeBackgroundSync {
           else fromRaw.trim()
       val cleanSender = if (sender.isEmpty()) "New Email" else decodeHtmlEntities(sender)
       val cleanSubject = decodeHtmlEntities(subject)
+      newAlerts.add(NewMailAlert(id, threadId, cleanSender, cleanSubject, internalMs))
+    }
 
+    // Notify newest genuine arrivals (ordered oldest -> newest so latest lands on top).
+    val toNotify = newAlerts.sortedBy { it.internalMs }.takeLast(6)
+    for (alert in toNotify) {
       val gmailUrl =
-          "https://mail.google.com/mail/?authuser=${URLEncoder.encode(accountEmail, "UTF-8")}#inbox/$threadId"
+          "https://mail.google.com/mail/?authuser=${URLEncoder.encode(accountEmail, "UTF-8")}#inbox/${alert.threadId}"
       val openIntent =
           Intent(Intent.ACTION_VIEW, Uri.parse(gmailUrl)).apply {
             setPackage("com.google.android.gm")
@@ -552,20 +665,26 @@ object HomeBackgroundSync {
       postNotification(
           context = context,
           channelId = CHANNEL_MAIL,
-          notifId = ("mail_$id").hashCode(),
-          title = cleanSender,
-          body = cleanSubject,
+          notifId = ("mail_${alert.id}").hashCode(),
+          title = alert.sender,
+          body = alert.subject,
           contentIntent = openIntent,
           fallbackIntent = appLaunchIntent(context),
       )
     }
 
-    seen.addAll(fetchedIds)
+    // Persist any remaining fetchedIds in chronological order and commit synchronously.
+    for (id in fetchedIds.asReversed()) {
+      seen.add(id)
+    }
+    val trimmed = trimOrderedIds(seen, MAX_SEEN_MAIL_IDS)
     prefs
         .edit()
-        .putStringSet(KEY_SEEN_MAILS, seen.toList().takeLast(120).toSet())
+        .putString(KEY_SEEN_MAIL_ORDER, JSONArray(trimmed).toString())
+        .remove(KEY_SEEN_MAILS)
+        .putLong(KEY_MAIL_WATERMARK_MS, nextWatermarkMs)
         .putBoolean(KEY_MAIL_SEEDED, true)
-        .apply()
+        .commit()
   }
 
   private fun syncBlogs(context: Context) {

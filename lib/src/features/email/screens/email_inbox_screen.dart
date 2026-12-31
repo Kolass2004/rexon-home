@@ -35,7 +35,7 @@ class _EmailInboxScreenState extends ConsumerState<EmailInboxScreen> {
       if (!mounted) return;
       final auth = ref.read(googleAuthProvider);
       if (auth.isSignedIn && auth.hasScopes) {
-        unawaited(ref.read(emailProvider.notifier).refresh());
+        unawaited(ref.read(emailProvider.notifier).refresh(force: false));
       }
     });
   }
@@ -313,7 +313,8 @@ class _EmailInboxScreenState extends ConsumerState<EmailInboxScreen> {
             ? _buildAuthRequired(auth, rx)
             : Column(
                 children: [
-                  if (_batchBusy)
+                  if (_batchBusy ||
+                      (emailState.isLoading && emailState.messages.isNotEmpty))
                     LinearProgressIndicator(
                       minHeight: 2.5,
                       backgroundColor: Colors.transparent,
@@ -381,7 +382,7 @@ class _EmailInboxScreenState extends ConsumerState<EmailInboxScreen> {
                   // Mail List
                   Expanded(
                     child: RefreshIndicator(
-                      onRefresh: notifier.refresh,
+                      onRefresh: () => notifier.refresh(force: true),
                       child: emailState.isLoading && emailState.messages.isEmpty
                           ? const Center(child: CircularProgressIndicator())
                           : emailState.messages.isEmpty

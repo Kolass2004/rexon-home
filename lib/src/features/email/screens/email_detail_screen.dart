@@ -41,25 +41,42 @@ class _EmailDetailScreenState extends ConsumerState<EmailDetailScreen> {
   void initState() {
     super.initState();
     _expandedMessageIds.add(widget.initialMessage.id);
+    unawaited(_initFromCacheThenRevalidate());
+  }
+
+  Future<void> _initFromCacheThenRevalidate() async {
     final tid = widget.initialMessage.threadId.isNotEmpty
         ? widget.initialMessage.threadId
         : widget.initialMessage.id;
-    final cached = ref.read(emailProvider.notifier).getCachedThread(tid);
+    final notifier = ref.read(emailProvider.notifier);
+    final cached =
+        notifier.getCachedThread(tid) ?? await notifier.loadCachedThread(tid);
+    if (!mounted) return;
     if (cached != null && cached.messages.isNotEmpty) {
-      _thread = cached;
-      _loading = false;
-      _expandedMessageIds.add(cached.messages.last.id);
+      setState(() {
+        _thread = cached;
+        _loading = false;
+        _expandedMessageIds.add(cached.messages.last.id);
+      });
+      if (notifier.isThreadStale(tid)) {
+        unawaited(_loadThread(forceRefresh: true, silent: true));
+      }
     } else {
-      unawaited(_loadThread());
+      await _loadThread();
     }
   }
 
-  Future<void> _loadThread({bool forceRefresh = false}) async {
-    if (_thread == null) {
+  Future<void> _loadThread({
+    bool forceRefresh = false,
+    bool silent = false,
+  }) async {
+    if (!silent && _thread == null) {
       setState(() {
         _loading = true;
         _error = null;
       });
+    } else if (!silent) {
+      setState(() => _error = null);
     }
     final tid = widget.initialMessage.threadId.isNotEmpty
         ? widget.initialMessage.threadId
@@ -74,6 +91,7 @@ class _EmailDetailScreenState extends ConsumerState<EmailDetailScreen> {
       setState(() {
         _thread = thread;
         _loading = false;
+        _error = null;
         if (thread.messages.isNotEmpty) {
           _expandedMessageIds.add(thread.messages.last.id);
         }
@@ -82,7 +100,9 @@ class _EmailDetailScreenState extends ConsumerState<EmailDetailScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = e.toString();
+        if (_thread == null) {
+          _error = e.toString();
+        }
       });
     }
   }

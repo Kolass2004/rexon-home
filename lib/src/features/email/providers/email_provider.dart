@@ -22,6 +22,7 @@ class EmailState {
   final bool isLoading;
   final bool isLoadingMore;
   final bool isSending;
+  final bool isShowingCached;
   final String? error;
 
   const EmailState({
@@ -32,6 +33,7 @@ class EmailState {
     this.isLoading = false,
     this.isLoadingMore = false,
     this.isSending = false,
+    this.isShowingCached = false,
     this.error,
   });
 
@@ -46,6 +48,7 @@ class EmailState {
     bool? isLoading,
     bool? isLoadingMore,
     bool? isSending,
+    bool? isShowingCached,
     String? error,
     bool clearError = false,
   }) {
@@ -58,6 +61,7 @@ class EmailState {
       isLoading: isLoading ?? this.isLoading,
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
       isSending: isSending ?? this.isSending,
+      isShowingCached: isShowingCached ?? this.isShowingCached,
       error: clearError ? null : (error ?? this.error),
     );
   }
@@ -67,21 +71,107 @@ class EmailNotifier extends StateNotifier<EmailState> {
   static const _storage = FlutterSecureStorage();
   static const _cacheKey = 'rexon_home_email_folders_v1';
   static const _threadCacheKey = 'rexon_home_email_threads_v1';
+  static const _folderStaleDuration = Duration(seconds: 45);
+  static const _threadStaleDuration = Duration(minutes: 2);
+  static const _maxCachedFolderMessages = 50;
+  static const _maxCachedThreads = 60;
 
   final Ref _ref;
   final GmailApiClient _client;
   final Map<EmailFolder, List<EmailMessage>> _folderCache = {};
+  final Map<EmailFolder, DateTime> _folderFetchedAt = {};
   final Map<String, EmailThread> _threadCache = {};
+  final Map<String, DateTime> _threadFetchedAt = {};
+  final Map<String, GmailListResult> _searchCache = {};
+  final Completer<void> _cacheReadyCompleter = Completer<void>();
+  Directory? _overrideCacheDir;
   Timer? _searchDebounce;
   bool _prefetching = false;
 
-  EmailNotifier(this._ref, {GmailApiClient? client})
-      : _client = client ?? GmailApiClient(),
+  EmailNotifier(
+    this._ref, {
+    GmailApiClient? client,
+    Directory? cacheDir,
+  })  : _client = client ?? GmailApiClient(),
+        _overrideCacheDir = cacheDir,
         super(const EmailState()) {
     unawaited(_bootstrap());
   }
 
   EmailThread? getCachedThread(String threadId) => _threadCache[threadId];
+
+  bool isThreadStale(String threadId) {
+    final ts = _threadFetchedAt[threadId];
+    if (ts == null) return true;
+    return DateTime.now().difference(ts) > _threadStaleDuration;
+  }
+
+  Future<EmailThread?> loadCachedThread(String threadId) async {
+    await _cacheReadyCompleter.future;
+    final mem = _threadCache[threadId];
+    if (mem != null && mem.messages.isNotEmpty) return mem;
+    return _readThreadFile(threadId);
+  }
+
+  @visibleForTesting
+  Future<void> persistThreadForTest(EmailThread thread) =>
+      _saveThreadToCache(thread);
+
+  @visibleForTesting
+  Future<void> persistFolderForTest(
+    EmailFolder folder,
+    List<EmailMessage> msgs,
+  ) =>
+      _saveFolderCache(folder, msgs, fetchedAt: DateTime.now());
+
+  Future<Directory?> _resolveCacheDir() async {
+    if (_overrideCacheDir != null) {
+      if (!await _overrideCacheDir!.exists()) {
+        await _overrideCacheDir!.create(recursive: true);
+      }
+      return _overrideCacheDir;
+    }
+    try {
+      final support = await getApplicationSupportDirectory();
+      final dir = Directory('${support.path}/email_cache_v2');
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      _overrideCacheDir = dir;
+      return dir;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _safeThreadFilename(String threadId) {
+    final clean = threadId.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    return clean.isEmpty ? 'thread' : clean;
+  }
+
+  Future<EmailThread?> _readThreadFile(String threadId) async {
+    try {
+      final dir = await _resolveCacheDir();
+      if (dir == null) return null;
+      final file = File('${dir.path}/threads/${_safeThreadFilename(threadId)}.json');
+      if (!await file.exists()) return null;
+      final raw = await file.readAsString();
+      if (raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      final thread = EmailThread.fromCacheJson(decoded);
+      if (thread.id.isEmpty || thread.messages.isEmpty) return null;
+      final tsRaw = decoded['cachedAt'] as String?;
+      final cachedAt = tsRaw != null ? DateTime.tryParse(tsRaw) : null;
+      _threadCache[threadId] = thread;
+      if (cachedAt != null) {
+        _threadFetchedAt[threadId] = cachedAt;
+      }
+      return thread;
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<void> _bootstrap() async {
     await _loadCache();
@@ -93,29 +183,70 @@ class EmailNotifier extends StateNotifier<EmailState> {
 
   Future<void> _loadCache() async {
     try {
-      final raw = await _storage.read(key: _cacheKey);
-      if (raw != null && raw.isNotEmpty) {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map<String, dynamic>) {
-          for (final folder in EmailFolder.values) {
-            final list = decoded[folder.name];
-            if (list is List) {
-              _folderCache[folder] = list
-                  .whereType<Map<String, dynamic>>()
-                  .map(EmailMessage.fromCacheJson)
-                  .toList();
+      // 1. Prefer fast file-backed folder cache.
+      bool loadedFromDisk = false;
+      final dir = await _resolveCacheDir();
+      if (dir != null) {
+        final foldersFile = File('${dir.path}/folders.json');
+        if (await foldersFile.exists()) {
+          final raw = await foldersFile.readAsString();
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) {
+            final foldersMap =
+                decoded['folders'] as Map<String, dynamic>? ?? decoded;
+            for (final folder in EmailFolder.values) {
+              final list = foldersMap[folder.name];
+              if (list is List) {
+                _folderCache[folder] = list
+                    .whereType<Map<String, dynamic>>()
+                    .map(EmailMessage.fromCacheJson)
+                    .toList();
+              }
+            }
+            final tsMap = decoded['fetchedAt'] as Map<String, dynamic>?;
+            if (tsMap != null) {
+              for (final folder in EmailFolder.values) {
+                final ts = tsMap[folder.name] as String?;
+                final parsed = ts != null ? DateTime.tryParse(ts) : null;
+                if (parsed != null) _folderFetchedAt[folder] = parsed;
+              }
+            }
+            loadedFromDisk = _folderCache.isNotEmpty;
+          }
+        }
+      }
+
+      // 2. Fallback migrate legacy FlutterSecureStorage folder cache once.
+      if (!loadedFromDisk) {
+        final raw = await _storage.read(key: _cacheKey);
+        if (raw != null && raw.isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map<String, dynamic>) {
+            for (final folder in EmailFolder.values) {
+              final list = decoded[folder.name];
+              if (list is List) {
+                _folderCache[folder] = list
+                    .whereType<Map<String, dynamic>>()
+                    .map(EmailMessage.fromCacheJson)
+                    .toList();
+              }
             }
           }
         }
-        final inboxCached = _folderCache[state.folder];
-        if (inboxCached != null &&
-            inboxCached.isNotEmpty &&
-            state.messages.isEmpty) {
-          state = state.copyWith(messages: inboxCached);
-        }
+      }
+
+      final activeCached = _folderCache[state.folder];
+      if (activeCached != null &&
+          activeCached.isNotEmpty &&
+          state.messages.isEmpty) {
+        state = state.copyWith(
+          messages: activeCached,
+          isShowingCached: true,
+        );
       }
     } catch (_) {}
 
+    // Migrate legacy in-storage threads into RAM/disk if needed.
     try {
       final rawThreads = await _storage.read(key: _threadCacheKey);
       if (rawThreads != null && rawThreads.isNotEmpty) {
@@ -134,46 +265,135 @@ class EmailNotifier extends StateNotifier<EmailState> {
         }
       }
     } catch (_) {}
+
+    if (!_cacheReadyCompleter.isCompleted) {
+      _cacheReadyCompleter.complete();
+    }
+  }
+
+  Future<void> _writeFoldersDiskCache() async {
+    try {
+      final dir = await _resolveCacheDir();
+      if (dir == null) return;
+      final payload = <String, dynamic>{
+        'folders': <String, dynamic>{
+          for (final entry in _folderCache.entries)
+            entry.key.name: entry.value
+                .take(_maxCachedFolderMessages)
+                .map((m) => m.toCacheJson())
+                .toList(),
+        },
+        'fetchedAt': <String, String>{
+          for (final entry in _folderFetchedAt.entries)
+            entry.key.name: entry.value.toIso8601String(),
+        },
+      };
+      final file = File('${dir.path}/folders.json');
+      await file.writeAsString(jsonEncode(payload), flush: false);
+    } catch (_) {}
   }
 
   Future<void> _saveFolderCache(
     EmailFolder folder,
-    List<EmailMessage> msgs,
-  ) async {
+    List<EmailMessage> msgs, {
+    DateTime? fetchedAt,
+  }) async {
     if (state.searchQuery.isNotEmpty) return;
     _folderCache[folder] = msgs;
-    try {
-      final payload = <String, dynamic>{
-        for (final entry in _folderCache.entries)
-          entry.key.name:
-              entry.value.take(30).map((m) => m.toCacheJson()).toList(),
-      };
-      await _storage.write(key: _cacheKey, value: jsonEncode(payload));
-    } catch (_) {}
+    if (fetchedAt != null) {
+      _folderFetchedAt[folder] = fetchedAt;
+    }
+    await _writeFoldersDiskCache();
   }
 
   Future<void> _saveThreadToCache(EmailThread thread) async {
     if (thread.id.isEmpty || thread.messages.isEmpty) return;
+    final now = DateTime.now();
     _threadCache.remove(thread.id);
     _threadCache[thread.id] = thread;
-    while (_threadCache.length > 20) {
-      _threadCache.remove(_threadCache.keys.first);
+    _threadFetchedAt[thread.id] = now;
+    while (_threadCache.length > _maxCachedThreads) {
+      final oldestId = _threadCache.keys.first;
+      _threadCache.remove(oldestId);
+      _threadFetchedAt.remove(oldestId);
+      unawaited(_deleteThreadFile(oldestId));
     }
     try {
-      // Persist compact thread payloads (up to 120KB HTML per thread so storage stays snappy).
-      final persistable = <String, dynamic>{};
-      for (final entry in _threadCache.entries) {
-        final json = entry.value.toCacheJson();
-        final encodedLen = jsonEncode(json).length;
-        if (encodedLen <= 140 * 1024) {
-          persistable[entry.key] = json;
+      final dir = await _resolveCacheDir();
+      if (dir == null) return;
+      final threadsDir = Directory('${dir.path}/threads');
+      if (!await threadsDir.exists()) {
+        await threadsDir.create(recursive: true);
+      }
+      final file = File(
+        '${threadsDir.path}/${_safeThreadFilename(thread.id)}.json',
+      );
+      final json = thread.toCacheJson()
+        ..['cachedAt'] = now.toIso8601String();
+      await file.writeAsString(jsonEncode(json), flush: false);
+    } catch (_) {}
+  }
+
+  Future<void> _deleteThreadFile(String threadId) async {
+    try {
+      final dir = await _resolveCacheDir();
+      if (dir == null) return;
+      final file = File(
+        '${dir.path}/threads/${_safeThreadFilename(threadId)}.json',
+      );
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {}
+  }
+
+  void _syncCachesForMessageMutation(
+    Set<String> messageIds,
+    EmailMessage? Function(EmailMessage current) transform,
+  ) {
+    // Update every cached folder list consistently.
+    for (final folder in _folderCache.keys.toList()) {
+      final existing = _folderCache[folder];
+      if (existing == null) continue;
+      final next = <EmailMessage>[];
+      for (final msg in existing) {
+        if (!messageIds.contains(msg.id)) {
+          next.add(msg);
+          continue;
+        }
+        final updated = transform(msg);
+        if (updated == null) continue;
+        // Drop from folder-specific views when labels no longer match.
+        if (folder == EmailFolder.unread && !updated.isUnread) continue;
+        if (folder == EmailFolder.starred && !updated.isStarred) continue;
+        if (folder == EmailFolder.inbox && !updated.isInInbox) continue;
+        if (folder == EmailFolder.trash && !updated.isTrash) continue;
+        next.add(updated);
+      }
+      _folderCache[folder] = next;
+    }
+    unawaited(_writeFoldersDiskCache());
+
+    // Update cached threads containing these messages.
+    for (final tid in _threadCache.keys.toList()) {
+      final thread = _threadCache[tid]!;
+      var changed = false;
+      final updatedMsgs = <EmailMessage>[];
+      for (final m in thread.messages) {
+        if (messageIds.contains(m.id)) {
+          final next = transform(m);
+          changed = true;
+          if (next != null) updatedMsgs.add(next);
+        } else {
+          updatedMsgs.add(m);
         }
       }
-      await _storage.write(
-        key: _threadCacheKey,
-        value: jsonEncode(persistable),
-      );
-    } catch (_) {}
+      if (changed && updatedMsgs.isNotEmpty) {
+        unawaited(
+          _saveThreadToCache(EmailThread(id: thread.id, messages: updatedMsgs)),
+        );
+      }
+    }
   }
 
   Future<void> _prefetchTopThreads(List<EmailMessage> msgs) async {
@@ -182,9 +402,11 @@ class EmailNotifier extends StateNotifier<EmailState> {
     try {
       final headers = await _readHeaders();
       if (headers == null) return;
-      for (final msg in msgs.take(4)) {
+      for (final msg in msgs.take(5)) {
         final tid = msg.threadId.isNotEmpty ? msg.threadId : msg.id;
         if (tid.isEmpty || _threadCache.containsKey(tid)) continue;
+        final fromDisk = await _readThreadFile(tid);
+        if (fromDisk != null) continue;
         try {
           final thread = await _client.getThread(headers, tid);
           await _saveThreadToCache(thread);
@@ -208,12 +430,50 @@ class EmailNotifier extends StateNotifier<EmailState> {
     return headers;
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh({bool force = true}) async {
+    await _cacheReadyCompleter.future;
     final auth = _ref.read(googleAuthProvider);
     if (!auth.isSignedIn || !auth.hasScopes) {
       state = state.copyWith(isLoading: false);
       return;
     }
+
+    final requestedFolder = state.folder;
+    final queryKey = '${requestedFolder.name}::${state.searchQuery.trim()}';
+
+    // Serve warm search cache immediately while refreshing only when forced.
+    if (state.searchQuery.isNotEmpty && !force) {
+      final cachedSearch = _searchCache[queryKey];
+      if (cachedSearch != null) {
+        state = state.copyWith(
+          messages: cachedSearch.messages,
+          nextPageToken: cachedSearch.nextPageToken,
+          clearNextPageToken: cachedSearch.nextPageToken == null,
+          isLoading: false,
+          isShowingCached: true,
+          clearError: true,
+        );
+        return;
+      }
+    }
+
+    if (!force && state.searchQuery.isEmpty) {
+      final cached = _folderCache[requestedFolder];
+      final fetchedAt = _folderFetchedAt[requestedFolder];
+      if (cached != null &&
+          cached.isNotEmpty &&
+          fetchedAt != null &&
+          DateTime.now().difference(fetchedAt) < _folderStaleDuration) {
+        state = state.copyWith(
+          messages: cached,
+          isLoading: false,
+          isShowingCached: true,
+          clearError: true,
+        );
+        return;
+      }
+    }
+
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       final headers = await _readHeaders();
@@ -221,7 +481,6 @@ class EmailNotifier extends StateNotifier<EmailState> {
         state = state.copyWith(isLoading: false);
         return;
       }
-      final requestedFolder = state.folder;
       final res = await _client.listMessages(
         headers,
         folder: requestedFolder,
@@ -233,17 +492,36 @@ class EmailNotifier extends StateNotifier<EmailState> {
           nextPageToken: res.nextPageToken,
           clearNextPageToken: res.nextPageToken == null,
           isLoading: false,
+          isShowingCached: false,
           clearError: true,
         );
       } else {
         state = state.copyWith(isLoading: false);
       }
-      unawaited(_saveFolderCache(requestedFolder, res.messages));
+      if (state.searchQuery.trim().isNotEmpty) {
+        _searchCache.remove(queryKey);
+        _searchCache[queryKey] = res;
+        while (_searchCache.length > 12) {
+          _searchCache.remove(_searchCache.keys.first);
+        }
+      } else {
+        unawaited(
+          _saveFolderCache(
+            requestedFolder,
+            res.messages,
+            fetchedAt: DateTime.now(),
+          ),
+        );
+      }
       if (requestedFolder == EmailFolder.inbox && state.searchQuery.isEmpty) {
         unawaited(_prefetchTopThreads(res.messages));
       }
     } catch (e) {
-      state = state.copyWith(isLoading: false, error: e.toString());
+      state = state.copyWith(
+        isLoading: false,
+        isShowingCached: state.messages.isNotEmpty,
+        error: e.toString(),
+      );
     }
   }
 
@@ -276,22 +554,36 @@ class EmailNotifier extends StateNotifier<EmailState> {
 
   Future<void> setFolder(EmailFolder folder) async {
     if (state.folder == folder && state.searchQuery.isEmpty) return;
+    await _cacheReadyCompleter.future;
     final cached =
         state.searchQuery.isEmpty ? (_folderCache[folder] ?? const []) : const <EmailMessage>[];
     state = state.copyWith(
       folder: folder,
       messages: cached,
+      isShowingCached: cached.isNotEmpty,
       clearNextPageToken: true,
       clearError: true,
     );
-    await refresh();
+    await refresh(force: false);
   }
 
   void setSearchQuery(String query) {
     state = state.copyWith(searchQuery: query, clearNextPageToken: true);
     _searchDebounce?.cancel();
+    if (query.trim().isEmpty) {
+      final cached = _folderCache[state.folder];
+      if (cached != null) {
+        state = state.copyWith(
+          messages: cached,
+          isShowingCached: true,
+          clearError: true,
+        );
+      }
+      unawaited(refresh(force: false));
+      return;
+    }
     _searchDebounce = Timer(const Duration(milliseconds: 350), () {
-      unawaited(refresh());
+      unawaited(refresh(force: true));
     });
   }
 
@@ -300,11 +592,12 @@ class EmailNotifier extends StateNotifier<EmailState> {
     String? messageId,
     bool forceRefresh = false,
   }) async {
-    if (!forceRefresh && _threadCache.containsKey(threadId)) {
-      final cached = _threadCache[threadId]!;
+    await _cacheReadyCompleter.future;
+    final memOrDisk = _threadCache[threadId] ?? await _readThreadFile(threadId);
+    if (!forceRefresh && memOrDisk != null) {
       final auth = _ref.read(googleAuthProvider);
-      if (auth.hasGmailModifyScope && cached.isUnread) {
-        final unreadIds = cached.messages
+      if (auth.hasGmailModifyScope && memOrDisk.isUnread) {
+        final unreadIds = memOrDisk.messages
             .where((m) => m.isUnread)
             .map((m) => m.id)
             .toList();
@@ -312,11 +605,12 @@ class EmailNotifier extends StateNotifier<EmailState> {
           unawaited(_markIdsReadSilently(unreadIds));
         }
       }
-      return cached;
+      return memOrDisk;
     }
 
     final headers = await _readHeaders();
     if (headers == null) {
+      if (memOrDisk != null) return memOrDisk;
       throw const GmailApiException('Google Mail authorization required.');
     }
     final thread = await _client.getThread(headers, threadId);
@@ -349,16 +643,23 @@ class EmailNotifier extends StateNotifier<EmailState> {
           removeLabels: const ['UNREAD'],
         );
       }
+      final idSet = ids.toSet();
       state = state.copyWith(
         messages: [
           for (final m in state.messages)
-            if (ids.contains(m.id))
+            if (idSet.contains(m.id))
               m.copyWith(
                 labelIds: m.labelIds.where((l) => l != 'UNREAD').toList(),
               )
             else
               m,
         ],
+      );
+      _syncCachesForMessageMutation(
+        idSet,
+        (m) => m.copyWith(
+          labelIds: m.labelIds.where((l) => l != 'UNREAD').toList(),
+        ),
       );
       unawaited(_ref.read(homeProvider.notifier).fetchGoogleData());
     } catch (_) {}
@@ -382,6 +683,10 @@ class EmailNotifier extends StateNotifier<EmailState> {
         for (final m in state.messages)
           if (m.id == msg.id) m.copyWith(labelIds: nextLabels) else m,
       ],
+    );
+    _syncCachesForMessageMutation(
+      {msg.id},
+      (m) => m.copyWith(labelIds: nextLabels),
     );
     unawaited(_ref.read(homeProvider.notifier).fetchGoogleData());
     return true;
@@ -408,6 +713,10 @@ class EmailNotifier extends StateNotifier<EmailState> {
               if (m.id == msg.id) m.copyWith(labelIds: nextLabels) else m,
           ];
     state = state.copyWith(messages: nextList);
+    _syncCachesForMessageMutation(
+      {msg.id},
+      (m) => m.copyWith(labelIds: nextLabels),
+    );
     return true;
   }
 
@@ -422,6 +731,12 @@ class EmailNotifier extends StateNotifier<EmailState> {
     state = state.copyWith(
       messages: state.messages.where((m) => m.id != msg.id).toList(),
     );
+    _syncCachesForMessageMutation(
+      {msg.id},
+      (m) => m.copyWith(
+        labelIds: m.labelIds.where((l) => l != 'INBOX').toList(),
+      ),
+    );
     unawaited(_ref.read(homeProvider.notifier).fetchGoogleData());
     return true;
   }
@@ -433,6 +748,15 @@ class EmailNotifier extends StateNotifier<EmailState> {
     state = state.copyWith(
       messages: state.messages.where((m) => m.id != msg.id).toList(),
     );
+    _syncCachesForMessageMutation(
+      {msg.id},
+      (m) => m.copyWith(
+        labelIds: {
+          ...m.labelIds.where((l) => l != 'INBOX'),
+          'TRASH',
+        }.toList(),
+      ),
+    );
     unawaited(_ref.read(homeProvider.notifier).fetchGoogleData());
     return true;
   }
@@ -443,6 +767,15 @@ class EmailNotifier extends StateNotifier<EmailState> {
     await _client.untrashMessage(headers, msg.id);
     state = state.copyWith(
       messages: state.messages.where((m) => m.id != msg.id).toList(),
+    );
+    _syncCachesForMessageMutation(
+      {msg.id},
+      (m) => m.copyWith(
+        labelIds: {
+          ...m.labelIds.where((l) => l != 'TRASH'),
+          'INBOX',
+        }.toList(),
+      ),
     );
     return true;
   }
@@ -474,7 +807,14 @@ class EmailNotifier extends StateNotifier<EmailState> {
           m,
     ];
     state = state.copyWith(messages: updated);
-    unawaited(_saveFolderCache(state.folder, updated));
+    _syncCachesForMessageMutation(
+      idSet,
+      (m) => m.copyWith(
+        labelIds: markRead
+            ? m.labelIds.where((l) => l != 'UNREAD').toList()
+            : {...m.labelIds, 'UNREAD'}.toList(),
+      ),
+    );
     unawaited(_ref.read(homeProvider.notifier).fetchGoogleData());
     return true;
   }
@@ -508,7 +848,14 @@ class EmailNotifier extends StateNotifier<EmailState> {
                 m,
           ];
     state = state.copyWith(messages: updated);
-    unawaited(_saveFolderCache(state.folder, updated));
+    _syncCachesForMessageMutation(
+      idSet,
+      (m) => m.copyWith(
+        labelIds: starred
+            ? {...m.labelIds, 'STARRED'}.toList()
+            : m.labelIds.where((l) => l != 'STARRED').toList(),
+      ),
+    );
     return true;
   }
 
@@ -525,7 +872,12 @@ class EmailNotifier extends StateNotifier<EmailState> {
     final idSet = ids.toSet();
     final remaining = state.messages.where((m) => !idSet.contains(m.id)).toList();
     state = state.copyWith(messages: remaining);
-    unawaited(_saveFolderCache(state.folder, remaining));
+    _syncCachesForMessageMutation(
+      idSet,
+      (m) => m.copyWith(
+        labelIds: m.labelIds.where((l) => l != 'INBOX').toList(),
+      ),
+    );
     unawaited(_ref.read(homeProvider.notifier).fetchGoogleData());
     return true;
   }
@@ -544,7 +896,15 @@ class EmailNotifier extends StateNotifier<EmailState> {
     final idSet = ids.toSet();
     final remaining = state.messages.where((m) => !idSet.contains(m.id)).toList();
     state = state.copyWith(messages: remaining);
-    unawaited(_saveFolderCache(state.folder, remaining));
+    _syncCachesForMessageMutation(
+      idSet,
+      (m) => m.copyWith(
+        labelIds: {
+          ...m.labelIds.where((l) => l != 'INBOX'),
+          'TRASH',
+        }.toList(),
+      ),
+    );
     unawaited(_ref.read(homeProvider.notifier).fetchGoogleData());
     return true;
   }
@@ -563,7 +923,15 @@ class EmailNotifier extends StateNotifier<EmailState> {
     final idSet = ids.toSet();
     final remaining = state.messages.where((m) => !idSet.contains(m.id)).toList();
     state = state.copyWith(messages: remaining);
-    unawaited(_saveFolderCache(state.folder, remaining));
+    _syncCachesForMessageMutation(
+      idSet,
+      (m) => m.copyWith(
+        labelIds: {
+          ...m.labelIds.where((l) => l != 'TRASH'),
+          'INBOX',
+        }.toList(),
+      ),
+    );
     unawaited(_ref.read(homeProvider.notifier).fetchGoogleData());
     return true;
   }

@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/gestures.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
@@ -17,6 +19,7 @@ import 'package:rexon_home/src/features/blogs/models/blog_models.dart';
 import 'package:rexon_home/src/features/cloud/models/cloud_models.dart';
 import 'package:rexon_home/src/features/drive/models/drive_models.dart';
 import 'package:rexon_home/src/features/email/models/email_models.dart';
+import 'package:rexon_home/src/features/email/providers/email_provider.dart';
 import 'package:rexon_home/src/features/email/widgets/html_email_view.dart';
 import 'package:rexon_home/src/features/hermes/models/hermes_models.dart';
 import 'package:rexon_home/src/features/home/models/home_models.dart';
@@ -758,9 +761,83 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
     final docDark = buildEmailWebDocument(rawHtml: resolvedHtml, darkMode: true);
     expect(docDark, contains('invert(0.90)'));
 
-    final thread = EmailThread(id: 't_cid', messages: [msg]);
+    final thread = EmailThread(
+      id: 't_cid',
+      messages: [
+        msg.copyWith(
+          attachments: const [
+            EmailAttachment(
+              attachmentId: 'att_cid',
+              filename: 'logo.png',
+              mimeType: 'image/png',
+              sizeBytes: 256,
+              contentId: 'logo_01@rexon',
+              isInline: true,
+              inlineDataBase64Url: 'AAAA',
+            ),
+          ],
+        ),
+      ],
+    );
     final restored = EmailThread.fromCacheJson(thread.toCacheJson());
     expect(restored.id, 't_cid');
     expect(restored.messages.first.htmlBody, msg.htmlBody);
+    expect(restored.messages.first.attachments.first.inlineDataBase64Url, 'AAAA');
+  });
+
+  test('EmailNotifier disk cache persists folders and >140KB threads across sessions', () async {
+    final tempDir = await Directory.systemTemp.createTemp('rexon_mail_cache_test_');
+    addTearDown(() async {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    });
+
+    final hugeHtml = '<p>${'Rexon newsletter ' * 12000}</p>';
+    expect(hugeHtml.length, greaterThan(150 * 1024));
+
+    final sampleThread = EmailThread(
+      id: 'thread_huge_1',
+      messages: [
+        EmailMessage(
+          id: 'msg_huge_1',
+          threadId: 'thread_huge_1',
+          subject: 'Big Newsletter',
+          from: 'News <news@example.com>',
+          snippet: 'Weekly digest',
+          htmlBody: hugeHtml,
+          labelIds: const ['INBOX', 'UNREAD'],
+          receivedAt: DateTime(2026, 12, 31, 10, 0),
+        ),
+      ],
+    );
+
+    final c1 = ProviderContainer(
+      overrides: [
+        emailProvider.overrideWith(
+          (ref) => EmailNotifier(ref, cacheDir: tempDir),
+        ),
+      ],
+    );
+    final n1 = c1.read(emailProvider.notifier);
+    await n1.loadCachedThread('nonexistent');
+    await n1.persistThreadForTest(sampleThread);
+    await n1.persistFolderForTest(EmailFolder.inbox, sampleThread.messages);
+    c1.dispose();
+
+    final c2 = ProviderContainer(
+      overrides: [
+        emailProvider.overrideWith(
+          (ref) => EmailNotifier(ref, cacheDir: tempDir),
+        ),
+      ],
+    );
+    addTearDown(c2.dispose);
+    final n2 = c2.read(emailProvider.notifier);
+    final restoredThread = await n2.loadCachedThread('thread_huge_1');
+    expect(restoredThread, isNotNull);
+    expect(restoredThread!.messages.first.htmlBody.length, hugeHtml.length);
+    expect(c2.read(emailProvider).messages.length, 1);
+    expect(c2.read(emailProvider).messages.first.id, 'msg_huge_1');
   });
 }

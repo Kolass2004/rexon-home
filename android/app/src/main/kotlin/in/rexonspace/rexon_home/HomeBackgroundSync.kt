@@ -10,6 +10,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.util.Log
@@ -29,6 +31,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
 object HomeBackgroundSync {
@@ -66,7 +69,9 @@ object HomeBackgroundSync {
   private const val ONE_MINUTE_MS = 60L * 1000L
   private const val THIRTY_MINUTES_MS = 30L * 60L * 1000L
   private const val MAX_SEEN_MAIL_IDS = 300
-  private val syncLock = Any()
+  // Lock only fast SharedPreferences read/commit sections (<2ms); never block across network calls.
+  private val prefsLock = Any()
+  private val syncRunning = AtomicBoolean(false)
 
   private val SCOPES =
       listOf(
@@ -110,7 +115,7 @@ object HomeBackgroundSync {
       seedEndedEventKeys: List<String>?,
       seedBlogIds: List<String>? = null,
   ) {
-    synchronized(syncLock) {
+    synchronized(prefsLock) {
       val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       val prevEmail = prefs.getString(KEY_EMAIL, null)
       val accountChanged = !email.isNullOrEmpty() && prevEmail != null && prevEmail != email
@@ -181,7 +186,7 @@ object HomeBackgroundSync {
       blogIds: List<String> = emptyList(),
       hermesCronIds: List<String> = emptyList(),
   ) {
-    synchronized(syncLock) {
+    synchronized(prefsLock) {
       val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
       val seenMails = loadOrderedSeenMailIds(prefs)
       val notifiedEvents =
@@ -282,13 +287,29 @@ object HomeBackgroundSync {
     }
   }
 
-  fun runSyncNow(context: Context): Boolean = synchronized(syncLock) {
-    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val enabled = prefs.getBoolean(KEY_ENABLED, false)
-    val email = prefs.getString(KEY_EMAIL, null)
+  private fun isNetworkConnected(context: Context): Boolean {
+    return try {
+      val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+          ?: return true
+      val net = cm.activeNetwork ?: return false
+      val caps = cm.getNetworkCapabilities(net) ?: return false
+      caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    } catch (_: Exception) {
+      true
+    }
+  }
+
+  fun runSyncNow(context: Context): Boolean {
+    val enabled: Boolean
+    val email: String?
+    synchronized(prefsLock) {
+      val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      enabled = prefs.getBoolean(KEY_ENABLED, false)
+      email = prefs.getString(KEY_EMAIL, null)
+    }
     if (!enabled) {
       cancelAlarms(context)
-      return@synchronized false
+      return false
     }
 
     ensureChannels(context)
@@ -297,62 +318,80 @@ object HomeBackgroundSync {
     // Schedule next 1-minute run upfront so even a network blip preserves the cadence.
     scheduleAlarm(context, REQ_PERIODIC_SYNC, nowMs + ONE_MINUTE_MS)
 
-    var anySuccess = false
-
-    try {
-      RexonWidgets.fetchWeatherToStore(context)
-    } catch (e: Exception) {
-      Log.w(TAG, "Widget weather sync error: ${e.message}")
+    if (!syncRunning.compareAndSet(false, true)) {
+      return false
     }
 
     try {
-      RexonWidgets.fetchStatusToStore(context)
-    } catch (e: Exception) {
-      Log.w(TAG, "Widget status sync error: ${e.message}")
-    }
+      if (!isNetworkConnected(context)) {
+        return false
+      }
 
-    try {
-      syncBlogs(context)
-      anySuccess = true
-    } catch (e: Exception) {
-      Log.w(TAG, "Blog sync error: ${e.message}")
-    }
+      var anySuccess = false
 
-    try {
-      syncHermesCronMessages(context)
-      anySuccess = true
-    } catch (e: Exception) {
-      Log.w(TAG, "Hermes cron sync error: ${e.message}")
-    }
+      try {
+        RexonWidgets.fetchWeatherToStore(context)
+      } catch (e: Exception) {
+        Log.w(TAG, "Widget weather sync error: ${e.message}")
+      }
 
-    if (!email.isNullOrEmpty()) {
-      val token = fetchSilentToken(context, email)
-      if (token != null) {
+      try {
+        RexonWidgets.fetchStatusToStore(context)
+      } catch (e: Exception) {
+        Log.w(TAG, "Widget status sync error: ${e.message}")
+      }
+
+      try {
+        syncBlogs(context)
         anySuccess = true
-        var nextEventWakeMs: Long? = null
-        try {
-          nextEventWakeMs = syncCalendarEvents(context, token, nowMs)
-        } catch (e: Exception) {
-          Log.w(TAG, "Calendar sync error: ${e.message}")
-        }
+      } catch (e: Exception) {
+        Log.w(TAG, "Blog sync error: ${e.message}")
+      }
 
-        try {
-          syncGmailMessages(context, token, email, nowMs)
-        } catch (e: Exception) {
-          Log.w(TAG, "Gmail sync error: ${e.message}")
-        }
+      try {
+        syncHermesCronMessages(context)
+        anySuccess = true
+      } catch (e: Exception) {
+        Log.w(TAG, "Hermes cron sync error: ${e.message}")
+      }
 
-        if (nextEventWakeMs != null && nextEventWakeMs > System.currentTimeMillis()) {
-          scheduleAlarm(context, REQ_EVENT_WAKE, nextEventWakeMs)
+      if (!email.isNullOrEmpty()) {
+        val token = fetchSilentToken(context, email)
+        if (token != null) {
+          anySuccess = true
+          var nextEventWakeMs: Long? = null
+          try {
+            nextEventWakeMs = syncCalendarEvents(context, token, nowMs)
+          } catch (e: Exception) {
+            Log.w(TAG, "Calendar sync error: ${e.message}")
+          }
+
+          try {
+            syncGmailMessages(context, token, email, nowMs)
+          } catch (e: Exception) {
+            Log.w(TAG, "Gmail sync error: ${e.message}")
+          }
+
+          if (nextEventWakeMs != null && nextEventWakeMs > System.currentTimeMillis()) {
+            scheduleAlarm(context, REQ_EVENT_WAKE, nextEventWakeMs)
+          }
         }
       }
-    }
 
-    prefs.edit().putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis()).apply()
-    try {
-      RexonWidgets.updateAllWidgets(context)
-    } catch (_: Exception) {}
-    return@synchronized anySuccess
+      synchronized(prefsLock) {
+        context
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_SYNC_MS, System.currentTimeMillis())
+            .apply()
+      }
+      try {
+        RexonWidgets.updateAllWidgets(context)
+      } catch (_: Exception) {}
+      return anySuccess
+    } finally {
+      syncRunning.set(false)
+    }
   }
 
   private fun fetchSilentToken(context: Context, email: String): String? {
@@ -528,9 +567,14 @@ object HomeBackgroundSync {
       nowMs: Long,
   ) {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val seen = loadOrderedSeenMailIds(prefs)
-    val seeded = prefs.getBoolean(KEY_MAIL_SEEDED, false)
-    var watermarkMs = prefs.getLong(KEY_MAIL_WATERMARK_MS, 0L)
+    val seen: LinkedHashSet<String>
+    val seeded: Boolean
+    val watermarkMs: Long
+    synchronized(prefsLock) {
+      seen = loadOrderedSeenMailIds(prefs)
+      seeded = prefs.getBoolean(KEY_MAIL_SEEDED, false)
+      watermarkMs = prefs.getLong(KEY_MAIL_WATERMARK_MS, 0L)
+    }
 
     // Establish a clean high-water mark baseline on first sync / upgrade without
     // flooding notifications for existing unread messages.
@@ -557,18 +601,20 @@ object HomeBackgroundSync {
           }
         }
       }
-      // Seed oldest-to-newest so trimming preserves the most recent IDs.
-      for (id in baseIds.asReversed()) {
-        seen.add(id)
+      synchronized(prefsLock) {
+        val merged = loadOrderedSeenMailIds(prefs)
+        for (id in baseIds.asReversed()) {
+          merged.add(id)
+        }
+        val trimmed = trimOrderedIds(merged, MAX_SEEN_MAIL_IDS)
+        prefs
+            .edit()
+            .putString(KEY_SEEN_MAIL_ORDER, JSONArray(trimmed).toString())
+            .remove(KEY_SEEN_MAILS)
+            .putLong(KEY_MAIL_WATERMARK_MS, max(watermarkMs, newestMs))
+            .putBoolean(KEY_MAIL_SEEDED, true)
+            .commit()
       }
-      val trimmed = trimOrderedIds(seen, MAX_SEEN_MAIL_IDS)
-      prefs
-          .edit()
-          .putString(KEY_SEEN_MAIL_ORDER, JSONArray(trimmed).toString())
-          .remove(KEY_SEEN_MAILS)
-          .putLong(KEY_MAIL_WATERMARK_MS, max(watermarkMs, newestMs))
-          .putBoolean(KEY_MAIL_SEEDED, true)
-          .commit()
       return
     }
 
@@ -673,18 +719,25 @@ object HomeBackgroundSync {
       )
     }
 
-    // Persist any remaining fetchedIds in chronological order and commit synchronously.
-    for (id in fetchedIds.asReversed()) {
-      seen.add(id)
+    // Merge and persist atomically without overwriting IDs added by concurrent configure/seed calls.
+    synchronized(prefsLock) {
+      val merged = loadOrderedSeenMailIds(prefs)
+      for (id in fetchedIds.asReversed()) {
+        merged.add(id)
+      }
+      for (id in seen) {
+        merged.add(id)
+      }
+      val trimmed = trimOrderedIds(merged, MAX_SEEN_MAIL_IDS)
+      val curWatermark = prefs.getLong(KEY_MAIL_WATERMARK_MS, 0L)
+      prefs
+          .edit()
+          .putString(KEY_SEEN_MAIL_ORDER, JSONArray(trimmed).toString())
+          .remove(KEY_SEEN_MAILS)
+          .putLong(KEY_MAIL_WATERMARK_MS, max(curWatermark, nextWatermarkMs))
+          .putBoolean(KEY_MAIL_SEEDED, true)
+          .commit()
     }
-    val trimmed = trimOrderedIds(seen, MAX_SEEN_MAIL_IDS)
-    prefs
-        .edit()
-        .putString(KEY_SEEN_MAIL_ORDER, JSONArray(trimmed).toString())
-        .remove(KEY_SEEN_MAILS)
-        .putLong(KEY_MAIL_WATERMARK_MS, nextWatermarkMs)
-        .putBoolean(KEY_MAIL_SEEDED, true)
-        .commit()
   }
 
   private fun syncBlogs(context: Context) {

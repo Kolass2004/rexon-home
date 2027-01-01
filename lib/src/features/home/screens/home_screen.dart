@@ -20,13 +20,20 @@ import 'package:rexon_home/src/features/home/screens/calendar_screen.dart';
 import 'package:rexon_home/src/features/home/screens/weather_forecast_screen.dart';
 import 'package:rexon_home/src/features/home/widgets/calendar_event_widgets.dart';
 
-class HomeScreen extends ConsumerWidget {
+class HomeScreen extends ConsumerStatefulWidget {
   final VoidCallback onOpenSettings;
 
   const HomeScreen({
     super.key,
     required this.onOpenSettings,
   });
+
+  @override
+  ConsumerState<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends ConsumerState<HomeScreen> {
+  String _lastPrefetchSig = '';
 
   String _greetingFor(DateTime now) {
     final h = now.hour;
@@ -103,7 +110,7 @@ class HomeScreen extends ConsumerWidget {
       MaterialPageRoute(
         builder: (_) => CalendarScreen(
           initialView: initialView,
-          onOpenSettings: onOpenSettings,
+          onOpenSettings: widget.onOpenSettings,
         ),
       ),
     );
@@ -135,7 +142,7 @@ class HomeScreen extends ConsumerWidget {
       eventBadgeStyle(context, ev, now);
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final home = ref.watch(homeProvider);
     final googleAuth = ref.watch(googleAuthProvider);
     final settings = ref.watch(settingsProvider);
@@ -145,14 +152,21 @@ class HomeScreen extends ConsumerWidget {
     final now = DateTime.now();
 
     if (home.mails.isNotEmpty) {
-      final emails = home.mails
-          .map((m) => parseSenderEmail(m.from))
-          .where((e) => e.contains('@'))
-          .toList();
-      if (emails.isNotEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          unawaited(SenderPhotoService.instance.prefetchFromRef(ref, emails));
-        });
+      final sig =
+          '${googleAuth.hasContactsScope}::${home.mails.map((m) => m.id).join(",")}';
+      if (sig != _lastPrefetchSig) {
+        _lastPrefetchSig = sig;
+        final emails = home.mails
+            .map((m) => parseSenderEmail(m.from))
+            .where((e) => e.contains('@'))
+            .toList();
+        if (emails.isNotEmpty) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) {
+              unawaited(SenderPhotoService.instance.prefetchFromRef(ref, emails));
+            }
+          });
+        }
       }
     }
 
@@ -497,7 +511,7 @@ class HomeScreen extends ConsumerWidget {
             : 'Grant read access to sync today’s schedule.',
         actionLabel: !auth.isSignedIn ? 'Open Settings' : 'Authorize',
         onTap: !auth.isSignedIn
-            ? onOpenSettings
+            ? widget.onOpenSettings
             : () =>
                 ref.read(googleAuthProvider.notifier).authorizeCalendarAndMail(),
       );
@@ -564,7 +578,7 @@ class HomeScreen extends ConsumerWidget {
             : 'Grant read access to sync recent messages.',
         actionLabel: !auth.isSignedIn ? 'Open Settings' : 'Authorize',
         onTap: !auth.isSignedIn
-            ? onOpenSettings
+            ? widget.onOpenSettings
             : () =>
                 ref.read(googleAuthProvider.notifier).authorizeCalendarAndMail(),
       );

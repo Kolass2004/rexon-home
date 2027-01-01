@@ -25,6 +25,8 @@ import java.util.concurrent.Executors
 
 class MainActivity : FlutterFragmentActivity() {
   private val syncExecutor = Executors.newSingleThreadExecutor()
+  private val prefsExecutor = Executors.newSingleThreadExecutor()
+  private val contactsExecutor = Executors.newSingleThreadExecutor()
   private var pendingAuthResult: MethodChannel.Result? = null
   private val reqDeviceCredential = 4109
   private var shareChannel: MethodChannel? = null
@@ -104,7 +106,7 @@ class MainActivity : FlutterFragmentActivity() {
         .setMethodCallHandler { call, result ->
           if (call.method == "lookupEmailPhotos") {
             val emails = call.argument<List<String>>("emails") ?: emptyList()
-            syncExecutor.execute {
+            contactsExecutor.execute {
               val resolved = resolveContactPhotosByEmail(emails)
               runOnUiThread { result.success(resolved) }
             }
@@ -155,15 +157,18 @@ class MainActivity : FlutterFragmentActivity() {
               val seedMails = call.argument<List<String>>("seedMailIds")
               val seedEndedEvents = call.argument<List<String>>("seedEndedEventKeys")
               val seedBlogs = call.argument<List<String>>("seedBlogIds")
-              HomeBackgroundSync.configure(
-                  applicationContext,
-                  email,
-                  enabled,
-                  seedMails,
-                  seedEndedEvents,
-                  seedBlogs,
-              )
-              result.success(HomeBackgroundSync.getStatus(applicationContext))
+              prefsExecutor.execute {
+                HomeBackgroundSync.configure(
+                    applicationContext,
+                    email,
+                    enabled,
+                    seedMails,
+                    seedEndedEvents,
+                    seedBlogs,
+                )
+                val status = HomeBackgroundSync.getStatus(applicationContext)
+                runOnUiThread { result.success(status) }
+              }
             }
             "seedKnownItems" -> {
               val mailIds = call.argument<List<String>>("mailIds") ?: emptyList()
@@ -172,20 +177,24 @@ class MainActivity : FlutterFragmentActivity() {
               val blogIds = call.argument<List<String>>("blogIds") ?: emptyList()
               val hermesCronIds =
                   call.argument<List<String>>("hermesCronIds") ?: emptyList()
-              HomeBackgroundSync.seedKnownItems(
-                  applicationContext,
-                  mailIds,
-                  endedEventKeys,
-                  blogIds,
-                  hermesCronIds,
-              )
-              result.success(true)
+              prefsExecutor.execute {
+                HomeBackgroundSync.seedKnownItems(
+                    applicationContext,
+                    mailIds,
+                    endedEventKeys,
+                    blogIds,
+                    hermesCronIds,
+                )
+                runOnUiThread { result.success(true) }
+              }
             }
             "configureHermes" -> {
               val baseUrl = call.argument<String>("baseUrl") ?: ""
               val apiKey = call.argument<String>("apiKey") ?: ""
-              HomeBackgroundSync.configureHermes(applicationContext, baseUrl, apiKey)
-              result.success(true)
+              prefsExecutor.execute {
+                HomeBackgroundSync.configureHermes(applicationContext, baseUrl, apiKey)
+                runOnUiThread { result.success(true) }
+              }
             }
             "syncNow" -> {
               syncExecutor.execute {
@@ -194,39 +203,44 @@ class MainActivity : FlutterFragmentActivity() {
               }
             }
             "getSyncStatus" -> {
-              result.success(HomeBackgroundSync.getStatus(applicationContext))
+              prefsExecutor.execute {
+                val status = HomeBackgroundSync.getStatus(applicationContext)
+                runOnUiThread { result.success(status) }
+              }
             }
             "clearAllLocalData" -> {
-              try {
-                HomeBackgroundSync.configure(
-                    applicationContext,
-                    null,
-                    false,
-                    null,
-                    null,
-                    null,
-                )
-                applicationContext
-                    .getSharedPreferences("rexon_home_sync", Context.MODE_PRIVATE)
+              prefsExecutor.execute {
+                try {
+                  HomeBackgroundSync.configure(
+                      applicationContext,
+                      null,
+                      false,
+                      null,
+                      null,
+                      null,
+                  )
+                  applicationContext
+                      .getSharedPreferences("rexon_home_sync", Context.MODE_PRIVATE)
+                      .edit()
+                      .clear()
+                      .commit()
+                  applicationContext
+                      .getSharedPreferences("rexon_home_widgets", Context.MODE_PRIVATE)
                     .edit()
                     .clear()
                     .commit()
-                applicationContext
-                    .getSharedPreferences("rexon_home_widgets", Context.MODE_PRIVATE)
-                    .edit()
-                    .clear()
-                    .commit()
-                RexonWidgets.updateWeatherWidgets(applicationContext)
-                RexonWidgets.updateStatusWidgets(applicationContext)
-                RexonWidgets.updateHermesWidgets(applicationContext)
-                RexonWidgets.updateCalendarWidgets(applicationContext)
-                cacheDir?.listFiles()?.forEach { f ->
-                  try {
-                    f.deleteRecursively()
-                  } catch (_: Exception) {}
-                }
-              } catch (_: Exception) {}
-              result.success(true)
+                  RexonWidgets.updateWeatherWidgets(applicationContext)
+                  RexonWidgets.updateStatusWidgets(applicationContext)
+                  RexonWidgets.updateHermesWidgets(applicationContext)
+                  RexonWidgets.updateCalendarWidgets(applicationContext)
+                  cacheDir?.listFiles()?.forEach { f ->
+                    try {
+                      f.deleteRecursively()
+                    } catch (_: Exception) {}
+                  }
+                } catch (_: Exception) {}
+                runOnUiThread { result.success(true) }
+              }
             }
             else -> result.notImplemented()
           }
@@ -847,8 +861,18 @@ class MainActivity : FlutterFragmentActivity() {
               ContactsContract.CommonDataKinds.Email.PHOTO_THUMBNAIL_URI,
               ContactsContract.CommonDataKinds.Email.PHOTO_URI,
           )
+      val wantedList = wanted.toList()
+      val placeholders = wantedList.joinToString(",") { "?" }
+      val selection = "LOWER(${ContactsContract.CommonDataKinds.Email.ADDRESS}) IN ($placeholders)"
+      val selectionArgs = wantedList.toTypedArray()
       contentResolver
-          .query(ContactsContract.CommonDataKinds.Email.CONTENT_URI, projection, null, null, null)
+          .query(
+              ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+              projection,
+              selection,
+              selectionArgs,
+              null,
+          )
           ?.use { cursor ->
             val addrIdx =
                 cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.ADDRESS)

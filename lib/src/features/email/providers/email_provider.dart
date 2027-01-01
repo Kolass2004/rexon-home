@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -153,12 +154,16 @@ class EmailNotifier extends StateNotifier<EmailState> {
     try {
       final dir = await _resolveCacheDir();
       if (dir == null) return null;
-      final file = File('${dir.path}/threads/${_safeThreadFilename(threadId)}.json');
-      if (!await file.exists()) return null;
-      final raw = await file.readAsString();
-      if (raw.isEmpty) return null;
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return null;
+      final path = '${dir.path}/threads/${_safeThreadFilename(threadId)}.json';
+      final decoded = await Isolate.run<Map<String, dynamic>?>(() {
+        final file = File(path);
+        if (!file.existsSync()) return null;
+        final raw = file.readAsStringSync();
+        if (raw.isEmpty) return null;
+        final parsed = jsonDecode(raw);
+        return parsed is Map<String, dynamic> ? parsed : null;
+      });
+      if (decoded == null) return null;
       final thread = EmailThread.fromCacheJson(decoded);
       if (thread.id.isEmpty || thread.messages.isEmpty) return null;
       final tsRaw = decoded['cachedAt'] as String?;
@@ -183,40 +188,44 @@ class EmailNotifier extends StateNotifier<EmailState> {
 
   Future<void> _loadCache() async {
     try {
-      // 1. Prefer fast file-backed folder cache.
+      // 1. Prefer fast file-backed folder cache decoded off the UI isolate.
       bool loadedFromDisk = false;
       final dir = await _resolveCacheDir();
       if (dir != null) {
-        final foldersFile = File('${dir.path}/folders.json');
-        if (await foldersFile.exists()) {
-          final raw = await foldersFile.readAsString();
-          final decoded = jsonDecode(raw);
-          if (decoded is Map<String, dynamic>) {
-            final foldersMap =
-                decoded['folders'] as Map<String, dynamic>? ?? decoded;
-            for (final folder in EmailFolder.values) {
-              final list = foldersMap[folder.name];
-              if (list is List) {
-                _folderCache[folder] = list
-                    .whereType<Map<String, dynamic>>()
-                    .map(EmailMessage.fromCacheJson)
-                    .toList();
-              }
+        final foldersPath = '${dir.path}/folders.json';
+        final decoded = await Isolate.run<Map<String, dynamic>?>(() {
+          final foldersFile = File(foldersPath);
+          if (!foldersFile.existsSync()) return null;
+          final raw = foldersFile.readAsStringSync();
+          if (raw.isEmpty) return null;
+          final parsed = jsonDecode(raw);
+          return parsed is Map<String, dynamic> ? parsed : null;
+        });
+        if (decoded != null) {
+          final foldersMap =
+              decoded['folders'] as Map<String, dynamic>? ?? decoded;
+          for (final folder in EmailFolder.values) {
+            final list = foldersMap[folder.name];
+            if (list is List) {
+              _folderCache[folder] = list
+                  .whereType<Map<String, dynamic>>()
+                  .map(EmailMessage.fromCacheJson)
+                  .toList();
             }
-            final tsMap = decoded['fetchedAt'] as Map<String, dynamic>?;
-            if (tsMap != null) {
-              for (final folder in EmailFolder.values) {
-                final ts = tsMap[folder.name] as String?;
-                final parsed = ts != null ? DateTime.tryParse(ts) : null;
-                if (parsed != null) _folderFetchedAt[folder] = parsed;
-              }
-            }
-            loadedFromDisk = _folderCache.isNotEmpty;
           }
+          final tsMap = decoded['fetchedAt'] as Map<String, dynamic>?;
+          if (tsMap != null) {
+            for (final folder in EmailFolder.values) {
+              final ts = tsMap[folder.name] as String?;
+              final parsed = ts != null ? DateTime.tryParse(ts) : null;
+              if (parsed != null) _folderFetchedAt[folder] = parsed;
+            }
+          }
+          loadedFromDisk = _folderCache.isNotEmpty;
         }
       }
 
-      // 2. Fallback migrate legacy FlutterSecureStorage folder cache once.
+      // 2. Migrate legacy FlutterSecureStorage caches only if disk cache does not exist yet.
       if (!loadedFromDisk) {
         final raw = await _storage.read(key: _cacheKey);
         if (raw != null && raw.isNotEmpty) {
@@ -233,6 +242,22 @@ class EmailNotifier extends StateNotifier<EmailState> {
             }
           }
         }
+        final rawThreads = await _storage.read(key: _threadCacheKey);
+        if (rawThreads != null && rawThreads.isNotEmpty) {
+          final decoded = jsonDecode(rawThreads);
+          if (decoded is Map<String, dynamic>) {
+            for (final entry in decoded.entries) {
+              if (entry.value is Map<String, dynamic>) {
+                final thread = EmailThread.fromCacheJson(
+                  entry.value as Map<String, dynamic>,
+                );
+                if (thread.id.isNotEmpty && thread.messages.isNotEmpty) {
+                  _threadCache[entry.key] = thread;
+                }
+              }
+            }
+          }
+        }
       }
 
       final activeCached = _folderCache[state.folder];
@@ -243,26 +268,6 @@ class EmailNotifier extends StateNotifier<EmailState> {
           messages: activeCached,
           isShowingCached: true,
         );
-      }
-    } catch (_) {}
-
-    // Migrate legacy in-storage threads into RAM/disk if needed.
-    try {
-      final rawThreads = await _storage.read(key: _threadCacheKey);
-      if (rawThreads != null && rawThreads.isNotEmpty) {
-        final decoded = jsonDecode(rawThreads);
-        if (decoded is Map<String, dynamic>) {
-          for (final entry in decoded.entries) {
-            if (entry.value is Map<String, dynamic>) {
-              final thread = EmailThread.fromCacheJson(
-                entry.value as Map<String, dynamic>,
-              );
-              if (thread.id.isNotEmpty && thread.messages.isNotEmpty) {
-                _threadCache[entry.key] = thread;
-              }
-            }
-          }
-        }
       }
     } catch (_) {}
 
@@ -288,8 +293,10 @@ class EmailNotifier extends StateNotifier<EmailState> {
             entry.key.name: entry.value.toIso8601String(),
         },
       };
-      final file = File('${dir.path}/folders.json');
-      await file.writeAsString(jsonEncode(payload), flush: false);
+      final path = '${dir.path}/folders.json';
+      await Isolate.run(() {
+        File(path).writeAsStringSync(jsonEncode(payload), flush: false);
+      });
     } catch (_) {}
   }
 
@@ -321,16 +328,21 @@ class EmailNotifier extends StateNotifier<EmailState> {
     try {
       final dir = await _resolveCacheDir();
       if (dir == null) return;
-      final threadsDir = Directory('${dir.path}/threads');
-      if (!await threadsDir.exists()) {
-        await threadsDir.create(recursive: true);
-      }
-      final file = File(
-        '${threadsDir.path}/${_safeThreadFilename(thread.id)}.json',
-      );
+      final threadsDirPath = '${dir.path}/threads';
+      final filePath = '$threadsDirPath/${_safeThreadFilename(thread.id)}.json';
       final json = thread.toCacheJson()
         ..['cachedAt'] = now.toIso8601String();
-      await file.writeAsString(jsonEncode(json), flush: false);
+      await Isolate.run(() {
+        final threadsDir = Directory(threadsDirPath);
+        if (!threadsDir.existsSync()) {
+          threadsDir.createSync(recursive: true);
+        }
+        final encoded = jsonEncode(json);
+        // Guard against pathological multi-MB newsletters blocking disk cache.
+        if (encoded.length <= 1536 * 1024) {
+          File(filePath).writeAsStringSync(encoded, flush: false);
+        }
+      });
     } catch (_) {}
   }
 

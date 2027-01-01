@@ -169,8 +169,12 @@ class ImageCacheService {
       final file = File('${dir.path}/$key.img');
 
       if (await file.exists() && await file.length() > 0) {
-        final existingBytes = await file.readAsBytes();
-        if (isValidRasterImageBytes(existingBytes)) {
+        final header = await file
+            .openRead(0, 12)
+            .expand((chunk) => chunk)
+            .take(12)
+            .toList();
+        if (isValidRasterImageBytes(header)) {
           _memoryFiles[url] = file;
           return ImageFetchResult(file: file, status: ImageFetchStatus.hit);
         }

@@ -34,11 +34,13 @@ class SenderPhotoService {
 
   final Map<String, String> _remotePhotoUrls = {};
   final Map<String, String> _devicePhotoPaths = {};
+  final Set<String> _checkedDeviceEmails = {};
   final Set<String> _lookedUpPeopleEmails = {};
   bool _cacheLoaded = false;
   bool _peopleBulkSynced = false;
   bool _peopleWarmedUp = false;
   bool _peopleApiUnavailable = false;
+  bool? _deviceContactsPermGranted;
   bool _syncing = false;
 
   bool get peopleApiUnavailable => _peopleApiUnavailable;
@@ -180,6 +182,8 @@ class SenderPhotoService {
     if (anyGranted) {
       _peopleApiUnavailable = false;
       _peopleBulkSynced = false;
+      _checkedDeviceEmails.clear();
+      _deviceContactsPermGranted = null;
       _lookedUpPeopleEmails.clear();
       await prefetchFromRef(ref, visibleEmails);
     }
@@ -207,9 +211,16 @@ class SenderPhotoService {
 
       // 1. Device local/Google-synced Contacts (works immediately when granted).
       try {
-        final missingLocal =
-            cleaned.where((e) => !_devicePhotoPaths.containsKey(e)).toList();
-        if (missingLocal.isNotEmpty && await Permission.contacts.isGranted) {
+        final missingLocal = cleaned
+            .where((e) =>
+                !_devicePhotoPaths.containsKey(e) &&
+                !_checkedDeviceEmails.contains(e))
+            .toList();
+        if (missingLocal.isNotEmpty) {
+          _deviceContactsPermGranted ??= await Permission.contacts.isGranted;
+        }
+        if (missingLocal.isNotEmpty && _deviceContactsPermGranted == true) {
+          _checkedDeviceEmails.addAll(missingLocal);
           final res = await _contactsChannel.invokeMapMethod<String, dynamic>(
             'lookupEmailPhotos',
             {'emails': missingLocal},

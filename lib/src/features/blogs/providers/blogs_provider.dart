@@ -84,6 +84,7 @@ class BlogsNotifier extends StateNotifier<BlogsState> {
   ));
 
   bool _seededSync = false;
+  Future<void>? _inFlightFetch;
 
   BlogsNotifier() : super(const BlogsState()) {
     _bootstrap();
@@ -97,14 +98,14 @@ class BlogsNotifier extends StateNotifier<BlogsState> {
   Future<void> _loadCache() async {
     try {
       final raw = await _storage.read(key: _cacheKey);
-      if (raw == null || raw.isEmpty) return;
+      if (!mounted || raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
       if (decoded is! List) return;
       final cached = decoded
           .whereType<Map<String, dynamic>>()
           .map(BlogPostItem.fromJson)
           .toList();
-      if (cached.isNotEmpty) {
+      if (cached.isNotEmpty && mounted) {
         state = state.copyWith(posts: cached);
         unawaited(_prefetchCovers(cached));
       }
@@ -120,10 +121,25 @@ class BlogsNotifier extends StateNotifier<BlogsState> {
     } catch (_) {}
   }
 
-  Future<void> fetchBlogs() async {
+  Future<void> fetchBlogs() {
+    final existing = _inFlightFetch;
+    if (existing != null) return existing;
+    final future = _fetchBlogsImpl();
+    _inFlightFetch = future;
+    future.whenComplete(() {
+      if (identical(_inFlightFetch, future)) {
+        _inFlightFetch = null;
+      }
+    });
+    return future;
+  }
+
+  Future<void> _fetchBlogsImpl() async {
+    if (!mounted) return;
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       final res = await _dio.get<Map<String, dynamic>>(_apiUrl);
+      if (!mounted) return;
       final rawList = (res.data?['data'] as List<dynamic>? ?? [])
           .whereType<Map<String, dynamic>>();
       final posts = rawList.map(BlogPostItem.fromJson).toList();
@@ -148,6 +164,7 @@ class BlogsNotifier extends StateNotifier<BlogsState> {
       await _saveCache(posts);
       unawaited(_prefetchCovers(posts));
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(
         isLoading: false,
         error: state.posts.isEmpty ? 'Failed to load blogs: $e' : null,

@@ -130,12 +130,21 @@ class TotpHomeScreen extends ConsumerStatefulWidget {
                     await DeviceAuthService.setFallbackPasscode(pin);
                     if (ctx.mounted) Navigator.of(ctx).pop(true);
                   } else {
+                    final lockedBefore = DeviceAuthService.remainingLockout();
+                    if (lockedBefore != null) {
+                      setModalState(() => error =
+                          'Too many attempts. Try again in ${lockedBefore.inSeconds + 1}s');
+                      return;
+                    }
                     final valid =
                         await DeviceAuthService.verifyFallbackPasscode(pin);
                     if (valid) {
                       if (ctx.mounted) Navigator.of(ctx).pop(true);
                     } else {
-                      setModalState(() => error = 'Incorrect PIN');
+                      final lockedAfter = DeviceAuthService.remainingLockout();
+                      setModalState(() => error = lockedAfter != null
+                          ? 'Too many attempts. Try again in ${lockedAfter.inSeconds + 1}s'
+                          : 'Incorrect PIN');
                     }
                   }
                 },
@@ -243,11 +252,13 @@ class _TotpHomeScreenState extends ConsumerState<TotpHomeScreen> {
   String _searchQuery = '';
   String? _copiedAccountId;
   Timer? _copiedResetTimer;
+  Timer? _clipboardClearTimer;
 
   @override
   void initState() {
     super.initState();
     _unlocked = widget.alreadyAuthenticated;
+    unawaited(DeviceAuthService.setSecureScreen(true));
     _tickTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
       if (mounted) {
         setState(() => _now = DateTime.now().toUtc());
@@ -264,8 +275,10 @@ class _TotpHomeScreenState extends ConsumerState<TotpHomeScreen> {
 
   @override
   void dispose() {
+    unawaited(DeviceAuthService.setSecureScreen(false));
     _tickTimer?.cancel();
     _copiedResetTimer?.cancel();
+    _clipboardClearTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
@@ -289,19 +302,28 @@ class _TotpHomeScreenState extends ConsumerState<TotpHomeScreen> {
 
   Future<void> _copyCode(TotpAccount account) async {
     final code = TotpEngine.generateCode(account, at: _now);
-    await Clipboard.setData(ClipboardData(text: code));
+    await DeviceAuthService.copySensitive(code, label: account.displayTitle);
     await HapticFeedback.lightImpact();
     _copiedResetTimer?.cancel();
+    _clipboardClearTimer?.cancel();
     if (!mounted) return;
     setState(() => _copiedAccountId = account.id);
     _copiedResetTimer = Timer(const Duration(milliseconds: 1600), () {
       if (mounted) setState(() => _copiedAccountId = null);
     });
+    _clipboardClearTimer = Timer(const Duration(seconds: 30), () async {
+      try {
+        final current = await Clipboard.getData(Clipboard.kTextPlain);
+        if (current?.text == code) {
+          await Clipboard.setData(const ClipboardData(text: ''));
+        }
+      } catch (_) {}
+    });
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Copied ${TotpEngine.formatCode(code)} for ${account.displayTitle}',
+          'Copied ${TotpEngine.formatCode(code)} for ${account.displayTitle} (auto-clears in 30s)',
         ),
         duration: const Duration(seconds: 2),
       ),

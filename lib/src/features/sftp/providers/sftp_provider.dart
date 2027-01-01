@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_riverpod/legacy.dart';
+import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/rust/api/file_system.dart';
 import 'package:rexon_home/src/rust/api/sftp_session.dart';
 
@@ -157,16 +158,23 @@ class SftpNotifier extends StateNotifier<SftpState> {
   }
 
   Future<bool> createFolder(String folderName) async {
+    final safeName = Formatters.sanitizePathSegment(folderName, fallback: '');
+    if (safeName.isEmpty) {
+      if (mounted) {
+        state = state.copyWith(errorMessage: 'Invalid folder name');
+      }
+      return false;
+    }
     final fullPath = state.currentPath.endsWith('/')
-        ? '${state.currentPath}$folderName'
-        : '${state.currentPath}/$folderName';
+        ? '${state.currentPath}$safeName'
+        : '${state.currentPath}/$safeName';
 
     try {
       await createRemoteDir(path: fullPath);
       await loadDirectory(state.currentPath);
       return true;
     } catch (e) {
-      state = state.copyWith(errorMessage: e.toString());
+      if (mounted) state = state.copyWith(errorMessage: e.toString());
       return false;
     }
   }
@@ -181,43 +189,51 @@ class SftpNotifier extends StateNotifier<SftpState> {
       await loadDirectory(state.currentPath);
       return true;
     } catch (e) {
-      state = state.copyWith(errorMessage: e.toString());
+      if (mounted) state = state.copyWith(errorMessage: e.toString());
       return false;
     }
   }
 
   Future<bool> renameItem(FileNode item, String newName) async {
-    final parentDir = item.path.substring(0, item.path.lastIndexOf('/'));
-    final newPath = parentDir.isEmpty ? '/$newName' : '$parentDir/$newName';
+    final safeName = Formatters.sanitizePathSegment(newName, fallback: '');
+    if (safeName.isEmpty) {
+      if (mounted) state = state.copyWith(errorMessage: 'Invalid name');
+      return false;
+    }
+    final lastSlash = item.path.lastIndexOf('/');
+    final parentDir = lastSlash >= 0 ? item.path.substring(0, lastSlash) : '';
+    final newPath = parentDir.isEmpty ? '/$safeName' : '$parentDir/$safeName';
 
     try {
       await renameRemote(oldPath: item.path, newPath: newPath);
       await loadDirectory(state.currentPath);
       return true;
     } catch (e) {
-      state = state.copyWith(errorMessage: e.toString());
+      if (mounted) state = state.copyWith(errorMessage: e.toString());
       return false;
     }
   }
 
   Future<bool> moveItem(FileNode item, String targetDir) async {
+    final safeName = Formatters.sanitizePathSegment(item.name);
     final newPath = targetDir.endsWith('/')
-        ? '$targetDir${item.name}'
-        : '$targetDir/${item.name}';
+        ? '$targetDir$safeName'
+        : '$targetDir/$safeName';
     try {
       await renameRemote(oldPath: item.path, newPath: newPath);
       await loadDirectory(state.currentPath);
       return true;
     } catch (e) {
-      state = state.copyWith(errorMessage: e.toString());
+      if (mounted) state = state.copyWith(errorMessage: e.toString());
       return false;
     }
   }
 
   Future<bool> copyItem(FileNode item, String targetDir) async {
+    final safeName = Formatters.sanitizePathSegment(item.name);
     final newPath = targetDir.endsWith('/')
-        ? '$targetDir${item.name}'
-        : '$targetDir/${item.name}';
+        ? '$targetDir$safeName'
+        : '$targetDir/$safeName';
     try {
       await copyRemote(srcPath: item.path, dstPath: newPath);
       await loadDirectory(state.currentPath);

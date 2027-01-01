@@ -68,14 +68,15 @@ class TransferNotifier extends StateNotifier<TransferState> {
     required String remotePath,
     required String fileName,
   }) {
-    final id = 'upload_${DateTime.now().millisecondsSinceEpoch}_$fileName';
+    final safeName = Formatters.sanitizePathSegment(fileName, fallback: 'upload');
+    final id = 'upload_${DateTime.now().millisecondsSinceEpoch}_$safeName';
     final fullRemotePath = remotePath.endsWith('/')
-        ? '$remotePath$fileName'
-        : '$remotePath/$fileName';
+        ? '$remotePath$safeName'
+        : '$remotePath/$safeName';
 
     final item = TransferItem(
       id: id,
-      fileName: fileName,
+      fileName: safeName,
       direction: TransferDirection.localToRemote,
       localPath: localPath,
       remotePath: fullRemotePath,
@@ -89,12 +90,17 @@ class TransferNotifier extends StateNotifier<TransferState> {
     required String localPath,
     required String fileName,
   }) {
-    final id = 'download_${DateTime.now().millisecondsSinceEpoch}_$fileName';
-    final fullLocalPath = '$localPath/$fileName';
+    final safeName =
+        Formatters.sanitizePathSegment(fileName, fallback: 'download');
+    final fullLocalPath = '$localPath/$safeName';
+    if (!Formatters.isPathWithin(localPath, fullLocalPath)) {
+      throw ArgumentError('Unsafe download filename: $fileName');
+    }
+    final id = 'download_${DateTime.now().millisecondsSinceEpoch}_$safeName';
 
     final item = TransferItem(
       id: id,
-      fileName: fileName,
+      fileName: safeName,
       direction: TransferDirection.remoteToLocal,
       localPath: fullLocalPath,
       remotePath: remotePath,

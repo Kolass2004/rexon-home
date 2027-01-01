@@ -4,10 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/services/image_cache_service.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
+import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/core/widgets/markdown_blocks_view.dart';
 import 'package:rexon_home/src/features/blogs/models/blog_models.dart';
 import 'package:rexon_home/src/features/blogs/providers/blogs_provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 String formatBlogBadgeLabel(String raw) {
   final trimmed = raw.trim();
@@ -63,9 +63,9 @@ class BlogReaderScreen extends ConsumerStatefulWidget {
 
 class _BlogReaderScreenState extends ConsumerState<BlogReaderScreen> {
   final ScrollController _scroll = ScrollController();
-  double _progress = 0.0;
-  bool _showBarTitle = false;
-  bool _showBackToTop = false;
+  final ValueNotifier<double> _progressNotifier = ValueNotifier<double>(0.0);
+  final ValueNotifier<bool> _showBarTitleNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> _showBackToTopNotifier = ValueNotifier<bool>(false);
   double _fontSize = 15.5;
 
   @override
@@ -78,6 +78,9 @@ class _BlogReaderScreenState extends ConsumerState<BlogReaderScreen> {
   void dispose() {
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
+    _progressNotifier.dispose();
+    _showBarTitleNotifier.dispose();
+    _showBackToTopNotifier.dispose();
     super.dispose();
   }
 
@@ -199,18 +202,10 @@ class _BlogReaderScreenState extends ConsumerState<BlogReaderScreen> {
   }
 
   Future<void> _launchExternalUrl(String rawUrl) async {
-    final normalized =
-        rawUrl.startsWith('www.') ? 'https://$rawUrl' : rawUrl.trim();
-    final uri = Uri.tryParse(normalized);
-    if (uri == null) return;
-
-    var opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!opened) {
-      opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
-    }
+    final opened = await Formatters.safeLaunchExternalUrl(rawUrl);
     if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not open $normalized')),
+        SnackBar(content: Text('Could not open ${rawUrl.trim()}')),
       );
     }
   }
@@ -222,14 +217,14 @@ class _BlogReaderScreenState extends ConsumerState<BlogReaderScreen> {
     final nextProgress = max <= 0 ? 0.0 : (px / max).clamp(0.0, 1.0);
     final nextBarTitle = px > 220;
     final nextTop = px > 420;
-    if ((nextProgress - _progress).abs() >= 0.015 ||
-        nextBarTitle != _showBarTitle ||
-        nextTop != _showBackToTop) {
-      setState(() {
-        _progress = nextProgress;
-        _showBarTitle = nextBarTitle;
-        _showBackToTop = nextTop;
-      });
+    if ((nextProgress - _progressNotifier.value).abs() >= 0.015) {
+      _progressNotifier.value = nextProgress;
+    }
+    if (nextBarTitle != _showBarTitleNotifier.value) {
+      _showBarTitleNotifier.value = nextBarTitle;
+    }
+    if (nextTop != _showBackToTopNotifier.value) {
+      _showBackToTopNotifier.value = nextTop;
     }
   }
 
@@ -341,10 +336,16 @@ class _BlogReaderScreenState extends ConsumerState<BlogReaderScreen> {
 
     return Scaffold(
       backgroundColor: rx.bg,
-      floatingActionButton: AnimatedScale(
-        scale: _showBackToTop ? 1.0 : 0.0,
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOutCubic,
+      floatingActionButton: ValueListenableBuilder<bool>(
+        valueListenable: _showBackToTopNotifier,
+        builder: (context, showBackToTop, child) {
+          return AnimatedScale(
+            scale: showBackToTop ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            child: child,
+          );
+        },
         child: FloatingActionButton.small(
           onPressed: () {
             _scroll.animateTo(
@@ -382,9 +383,15 @@ class _BlogReaderScreenState extends ConsumerState<BlogReaderScreen> {
               ),
             ),
             titleSpacing: 6,
-            title: AnimatedOpacity(
-              duration: const Duration(milliseconds: 180),
-              opacity: _showBarTitle ? 1.0 : 0.0,
+            title: ValueListenableBuilder<bool>(
+              valueListenable: _showBarTitleNotifier,
+              builder: (context, showBarTitle, child) {
+                return AnimatedOpacity(
+                  duration: const Duration(milliseconds: 180),
+                  opacity: showBarTitle ? 1.0 : 0.0,
+                  child: child,
+                );
+              },
               child: Text(
                 post.title,
                 maxLines: 1,
@@ -416,10 +423,7 @@ class _BlogReaderScreenState extends ConsumerState<BlogReaderScreen> {
               _CircleActionIcon(
                 icon: Icons.open_in_new_rounded,
                 tooltip: 'Open on web',
-                onTap: () => launchUrl(
-                  Uri.parse(post.webUrl),
-                  mode: LaunchMode.externalApplication,
-                ),
+                onTap: () => Formatters.safeLaunchExternalUrl(post.webUrl),
               ),
               const SizedBox(width: 12),
             ],
@@ -427,10 +431,15 @@ class _BlogReaderScreenState extends ConsumerState<BlogReaderScreen> {
               preferredSize: const Size.fromHeight(3),
               child: SizedBox(
                 height: 2.5,
-                child: LinearProgressIndicator(
-                  value: math.max(0.02, _progress),
-                  backgroundColor: rx.border.withValues(alpha: 0.45),
-                  valueColor: AlwaysStoppedAnimation<Color>(rx.accent),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _progressNotifier,
+                  builder: (context, progress, _) {
+                    return LinearProgressIndicator(
+                      value: math.max(0.02, progress),
+                      backgroundColor: rx.border.withValues(alpha: 0.45),
+                      valueColor: AlwaysStoppedAnimation<Color>(rx.accent),
+                    );
+                  },
                 ),
               ),
             ),

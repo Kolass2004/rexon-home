@@ -97,6 +97,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ],
       ),
     );
+    ctrl.dispose();
     if (res != null && res.isNotEmpty) {
       await ref.read(homeProvider.notifier).setCity(res);
     }
@@ -145,8 +146,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     final home = ref.watch(homeProvider);
     final googleAuth = ref.watch(googleAuthProvider);
-    final settings = ref.watch(settingsProvider);
-    final totp = ref.watch(totpProvider);
+    final themeMode = ref.watch(settingsProvider.select((s) => s.themeMode));
+    final totpCount =
+        ref.watch(totpProvider.select((s) => s.encryptedCount));
     final rx = context.rx;
     final isDark = context.isDark;
     final now = DateTime.now();
@@ -388,8 +390,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                 ),
                                 const SizedBox(height: 3),
                                 Text(
-                                  totp.encryptedCount > 0
-                                      ? '${totp.encryptedCount} account${totp.encryptedCount == 1 ? '' : 's'} · Tap to unlock'
+                                  totpCount > 0
+                                      ? '$totpCount account${totpCount == 1 ? '' : 's'} · Tap to unlock'
                                       : '2FA TOTP vault · Tap to unlock',
                                   style: TextStyle(
                                     fontSize: 12.5,
@@ -471,7 +473,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     const SizedBox(height: 20),
                     Center(
                       child: Text(
-                        'Theme: ${settings.themeMode.name[0].toUpperCase()}${settings.themeMode.name.substring(1)} • Pull down to refresh',
+                        'Theme: ${themeMode.name[0].toUpperCase()}${themeMode.name.substring(1)} • Pull down to refresh',
                         style: TextStyle(
                           fontSize: 11.5,
                           color: rx.textMuted,

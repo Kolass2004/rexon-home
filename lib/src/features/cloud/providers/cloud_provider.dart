@@ -456,8 +456,11 @@ class CloudNotifier extends StateNotifier<CloudState> {
     }
     dir ??= await getApplicationDocumentsDirectory();
 
-    final safeName = item.filename.replaceAll(RegExp(r'[/\\]'), '_');
+    final safeName = Formatters.sanitizePathSegment(item.filename);
     final savePath = '${dir.path}/$safeName';
+    if (!Formatters.isPathWithin(dir.path, savePath)) {
+      throw const CloudApiException('Unsafe destination filename.');
+    }
 
     await _client.downloadFile(
       url: item.resolvedDownloadUrl(_baseUrl),

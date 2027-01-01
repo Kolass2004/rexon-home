@@ -12,7 +12,6 @@ import 'package:rexon_home/src/features/email/screens/email_compose_screen.dart'
 import 'package:rexon_home/src/features/email/widgets/email_sender_avatar.dart';
 import 'package:rexon_home/src/features/email/widgets/html_email_view.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class EmailDetailScreen extends ConsumerStatefulWidget {
   final EmailMessage initialMessage;
@@ -134,10 +133,7 @@ class _EmailDetailScreenState extends ConsumerState<EmailDetailScreen> {
     try {
       await _gmailChannel.invokeMethod<bool>('openMail', {'url': url});
     } catch (_) {
-      final uri = Uri.tryParse(url);
-      if (uri != null) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      }
+      await Formatters.safeLaunchExternalUrl(url);
     }
   }
 
@@ -293,44 +289,45 @@ class _EmailDetailScreenState extends ConsumerState<EmailDetailScreen> {
           Expanded(
             child: RefreshIndicator(
               onRefresh: () => _loadThread(forceRefresh: true),
-              child: ListView(
+              child: ListView.builder(
                 padding: const EdgeInsets.fromLTRB(0, 6, 0, 24),
-                children: [
-                  // Subject Banner
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 4, 18, 14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          latest.subject,
-                          style: AppTheme.headerStyle(
-                            fontSize: 22,
-                            color: rx.textPrimary,
+                itemCount: _messages.length + (_error != null ? 2 : 1),
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 4, 18, 14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            latest.subject,
+                            style: AppTheme.headerStyle(
+                              fontSize: 22,
+                              color: rx.textPrimary,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            if (latest.isInInbox)
-                              const _LabelBadge(label: 'Inbox'),
-                            if (latest.isUnread)
-                              _LabelBadge(label: 'Unread', color: rx.accent),
-                            if (_messages.length > 1)
-                              _LabelBadge(
-                                label: '${_messages.length} messages',
-                              ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  if (_error != null) ...[
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              if (latest.isInInbox)
+                                const _LabelBadge(label: 'Inbox'),
+                              if (latest.isUnread)
+                                _LabelBadge(label: 'Unread', color: rx.accent),
+                              if (_messages.length > 1)
+                                _LabelBadge(
+                                  label: '${_messages.length} messages',
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                  if (_error != null && index == 1) {
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                       child: OneUiCard(
                         radius: 20,
                         padding: const EdgeInsets.all(14),
@@ -339,25 +336,23 @@ class _EmailDetailScreenState extends ConsumerState<EmailDetailScreen> {
                           style: TextStyle(fontSize: 13, color: rx.danger),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-
-                  // Thread Messages
-                  for (var i = 0; i < _messages.length; i++) ...[
-                    if (i > 0) const SizedBox(height: 12),
-                    _ThreadMessageCard(
-                      message: _messages[i],
-                      expanded: _expandedMessageIds.contains(_messages[i].id),
-                      headersExpanded:
-                          _expandedHeaderIds.contains(_messages[i].id),
+                    );
+                  }
+                  final msgIndex = index - (_error != null ? 2 : 1);
+                  final msg = _messages[msgIndex];
+                  return Padding(
+                    padding: EdgeInsets.only(top: msgIndex > 0 ? 12 : 0),
+                    child: _ThreadMessageCard(
+                      message: msg,
+                      expanded: _expandedMessageIds.contains(msg.id),
+                      headersExpanded: _expandedHeaderIds.contains(msg.id),
                       darkInvert: _darkInvert,
                       downloadingAttachmentId: _downloadingAttachmentId,
                       onToggleDarkInvert: () => setState(
                         () => _darkInvert = !_darkInvert,
                       ),
                       onToggleExpand: () => setState(() {
-                        final id = _messages[i].id;
+                        final id = msg.id;
                         if (_expandedMessageIds.contains(id)) {
                           if (_messages.length > 1) {
                             _expandedMessageIds.remove(id);
@@ -367,7 +362,7 @@ class _EmailDetailScreenState extends ConsumerState<EmailDetailScreen> {
                         }
                       }),
                       onToggleHeaders: () => setState(() {
-                        final id = _messages[i].id;
+                        final id = msg.id;
                         if (_expandedHeaderIds.contains(id)) {
                           _expandedHeaderIds.remove(id);
                         } else {
@@ -375,10 +370,10 @@ class _EmailDetailScreenState extends ConsumerState<EmailDetailScreen> {
                         }
                       }),
                       onDownloadAttachment: (att) =>
-                          unawaited(_downloadAttachment(_messages[i], att)),
+                          unawaited(_downloadAttachment(msg, att)),
                     ),
-                  ],
-                ],
+                  );
+                },
               ),
             ),
           ),

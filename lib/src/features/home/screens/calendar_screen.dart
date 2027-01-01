@@ -1014,13 +1014,22 @@ class _MonthSheetViewState extends State<_MonthSheetView>
     final daysInMonth =
         DateTime(cal.focusedMonth.year, cal.focusedMonth.month + 1, 0).day;
     final rowCount = ((leadingEmpty + daysInMonth) > 35) ? 6 : 5;
-    final selectedEvents = cal.eventsForDate(cal.monthSelectedDate);
+    final eventsByDay = <int, List<CalendarEventItem>>{
+      for (var i = 0; i < rowCount * 7; i++)
+        i: cal.eventsForDate(gridStart.add(Duration(days: i))),
+    };
+    final selectedIdx =
+        cal.monthSelectedDate.difference(gridStart).inDays;
+    final selectedEvents = (selectedIdx >= 0 && selectedIdx < rowCount * 7)
+        ? eventsByDay[selectedIdx]!
+        : cal.eventsForDate(cal.monthSelectedDate);
 
     // Precompute cell metadata & pre-built expanded chip lists once per rebuild
     // so dragging/animating at 120Hz performs zero per-frame filtering or text layout.
     final weeks = List.generate(rowCount, (r) {
       return List.generate(7, (c) {
-        final day = gridStart.add(Duration(days: r * 7 + c));
+        final idx = r * 7 + c;
+        final day = gridStart.add(Duration(days: idx));
         return (
           day: day,
           inMonth: day.month == cal.focusedMonth.month,
@@ -1028,7 +1037,7 @@ class _MonthSheetViewState extends State<_MonthSheetView>
           isSelected: _sameDay(day, cal.monthSelectedDate),
           isWeekend: day.weekday == DateTime.sunday ||
               day.weekday == DateTime.saturday,
-          events: cal.eventsForDate(day),
+          events: eventsByDay[idx]!,
         );
       });
     });
@@ -2059,6 +2068,7 @@ class _DayHeroView extends StatelessWidget {
                       child: Image.asset(
                         heroAsset,
                         key: ValueKey(heroAsset),
+                        cacheWidth: 1080,
                         fit: BoxFit.cover,
                         width: double.infinity,
                         height: double.infinity,

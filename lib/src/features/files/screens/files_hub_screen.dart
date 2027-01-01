@@ -24,7 +24,6 @@ import 'package:rexon_home/src/features/sftp/screens/sftp_tab_screen.dart';
 import 'package:rexon_home/src/features/sftp/screens/transfer_manager_screen.dart';
 import 'package:rexon_home/src/features/sftp/widgets/file_icon_helper.dart';
 import 'package:rexon_home/src/rust/api/file_system.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class FilesHubScreen extends ConsumerWidget {
   final String? sftpPrefillHost;
@@ -109,13 +108,27 @@ class FilesHubScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final cloud = ref.watch(cloudProvider);
-    final auth = ref.watch(googleAuthProvider);
+    final auth = ref.watch(
+      googleAuthProvider.select((a) => (
+            isSignedIn: a.isSignedIn,
+            hasDriveScope: a.hasDriveScope,
+            effectiveEmail: a.effectiveEmail,
+          )),
+    );
     final drive = ref.watch(driveProvider);
     final sftp = ref.watch(sftpProvider);
     final discovery = ref.watch(discoveryProvider);
     final transfers = ref.watch(transferProvider);
-    final local = ref.watch(localStorageProvider);
-    final settings = ref.watch(settingsProvider);
+    final local = ref.watch(
+      localStorageProvider.select((s) => (
+            files: s.files,
+            currentPath: s.currentPath,
+            isLoading: s.isLoading,
+          )),
+    );
+    final baseUrl = ref.watch(
+      settingsProvider.select((s) => s.normalizedCloudUrl),
+    );
     final rx = context.rx;
     final isDark = context.isDark;
 
@@ -136,7 +149,6 @@ class FilesHubScreen extends ConsumerWidget {
             .clamp(0.0, 1.0)
         : 0.0;
     final cloudReady = cloud.isAuthenticated;
-    final baseUrl = settings.normalizedCloudUrl;
 
     final sftpConnected = sftp.status == ConnectionStatus.connected;
     final activeTransfers = transfers.activeCount;
@@ -757,9 +769,8 @@ class FilesHubScreen extends ConsumerWidget {
                         ),
                       _RecentCloudRow(
                         item: recentCloudFiles[i],
-                        onTap: () => launchUrl(
-                          Uri.parse(recentCloudFiles[i].resolvedUrl(baseUrl)),
-                          mode: LaunchMode.externalApplication,
+                        onTap: () => Formatters.safeLaunchExternalUrl(
+                          recentCloudFiles[i].resolvedUrl(baseUrl),
                         ),
                         onShare: () => ShareReceiverBridge.shareText(
                           text: recentCloudFiles[i].resolvedUrl(baseUrl),

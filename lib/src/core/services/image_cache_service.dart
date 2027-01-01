@@ -33,9 +33,52 @@ class ImageCacheService {
     },
   ));
 
+  static const int _maxMemoryEntries = 120;
+  static const int _maxDiskFiles = 220;
+  static const Duration _diskTtl = Duration(days: 7);
+
   static final Map<String, File> _memoryFiles = {};
   static final Map<String, Future<ImageFetchResult>> _inFlight = {};
   static Directory? _cacheDir;
+  static bool _prunedThisSession = false;
+
+  static void _rememberMemoryFile(String url, File file) {
+    _memoryFiles.remove(url);
+    _memoryFiles[url] = file;
+    while (_memoryFiles.length > _maxMemoryEntries) {
+      _memoryFiles.remove(_memoryFiles.keys.first);
+    }
+  }
+
+  static Future<void> _pruneDiskCacheOnce(Directory dir) async {
+    if (_prunedThisSession) return;
+    _prunedThisSession = true;
+    try {
+      final entities = await dir.list(followLinks: false).toList();
+      final files = <({File file, DateTime modified})>[];
+      final cutoff = DateTime.now().subtract(_diskTtl);
+      for (final entity in entities) {
+        if (entity is! File) continue;
+        final stat = await entity.stat();
+        if (stat.modified.isBefore(cutoff) || entity.path.endsWith('.tmp')) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        } else {
+          files.add((file: entity, modified: stat.modified));
+        }
+      }
+      if (files.length > _maxDiskFiles) {
+        files.sort((a, b) => a.modified.compareTo(b.modified));
+        final overflow = files.length - _maxDiskFiles;
+        for (var i = 0; i < overflow; i++) {
+          try {
+            await files[i].file.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
 
   /// Checks leading magic bytes for PNG, JPEG, GIF, WebP, BMP, or ICO.
   static bool isValidRasterImageBytes(List<int> bytes) {
@@ -175,7 +218,8 @@ class ImageCacheService {
             .take(12)
             .toList();
         if (isValidRasterImageBytes(header)) {
-          _memoryFiles[url] = file;
+          _rememberMemoryFile(url, file);
+          unawaited(_pruneDiskCacheOnce(dir));
           return ImageFetchResult(file: file, status: ImageFetchStatus.hit);
         }
         // Purge corrupt / HTML non-image files cached previously.
@@ -199,7 +243,8 @@ class ImageCacheService {
       if (await file.exists()) await file.delete();
       await tmpFile.rename(file.path);
 
-      _memoryFiles[url] = file;
+      _rememberMemoryFile(url, file);
+      unawaited(_pruneDiskCacheOnce(dir));
       return ImageFetchResult(file: file, status: ImageFetchStatus.hit);
     } on DioException catch (e) {
       final code = e.response?.statusCode;

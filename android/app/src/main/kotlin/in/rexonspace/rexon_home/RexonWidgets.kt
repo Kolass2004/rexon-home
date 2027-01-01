@@ -184,13 +184,15 @@ object RexonWidgets {
     updateHermesWidgets(context)
   }
 
-  fun saveCalendarJson(context: Context, json: String) {
+  fun saveCalendarJson(context: Context, json: String, updateWidgets: Boolean = true) {
     context
         .getSharedPreferences(PREFS_WIDGETS, Context.MODE_PRIVATE)
         .edit()
         .putString(KEY_CALENDAR_JSON, json)
         .apply()
-    updateCalendarWidgets(context)
+    if (updateWidgets) {
+      updateCalendarWidgets(context)
+    }
   }
 
   fun configureStatusUrl(context: Context, statusUrl: String) {
@@ -230,7 +232,6 @@ object RexonWidgets {
           }
           "hermes", "calendar" -> {
             HomeBackgroundSync.runSyncNow(appCtx)
-            updateAllWidgets(appCtx)
           }
         }
       } catch (_: Exception) {}
@@ -424,8 +425,12 @@ object RexonWidgets {
             .getString(KEY_WEATHER_JSON, null)
     val data = parseObj(json)
 
+    val curveCache = HashMap<Int, Bitmap>()
     for (id in widgetIds) {
-      val rv = buildResponsive(context, manager, id) { size -> buildWeatherView(context, size, data) }
+      val rv =
+          buildResponsive(context, manager, id) { size ->
+            buildWeatherView(context, size, data, curveCache)
+          }
       manager.updateAppWidget(id, rv)
     }
   }
@@ -520,7 +525,12 @@ object RexonWidgets {
   // Per-widget RemoteViews Builders
   // ---------------------------------------------------------------------------
 
-  private fun buildWeatherView(context: Context, size: WidgetSize, data: JSONObject?): RemoteViews {
+  private fun buildWeatherView(
+      context: Context,
+      size: WidgetSize,
+      data: JSONObject?,
+      curveCache: MutableMap<Int, Bitmap>? = null,
+  ): RemoteViews {
     val layoutId =
         when (size) {
           WidgetSize.COMPACT -> R.layout.widget_weather_compact
@@ -619,7 +629,10 @@ object RexonWidgets {
     }
 
     if ((size == WidgetSize.MEDIUM || size == WidgetSize.LARGE) && curveTemps.size >= 2) {
-      rv.setImageViewBitmap(R.id.w_curve_img, renderTempCurveBitmap(curveTemps))
+      val bmp =
+          curveCache?.getOrPut(curveTemps.size) { renderTempCurveBitmap(curveTemps) }
+              ?: renderTempCurveBitmap(curveTemps)
+      rv.setImageViewBitmap(R.id.w_curve_img, bmp)
     }
 
     val updated = data?.optString("updatedAt", "") ?: ""
@@ -1045,15 +1058,18 @@ object RexonWidgets {
       reqCode: Int,
   ): PendingIntent {
     val intent =
-        Intent(context, MainActivity::class.java).apply {
-          flags =
-              Intent.FLAG_ACTIVITY_NEW_TASK or
-                  Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                  Intent.FLAG_ACTIVITY_SINGLE_TOP
-          putExtra("open_route", route)
-          if (sessionId.isNotEmpty()) putExtra("hermes_session_id", sessionId)
-          if (newChat) putExtra("hermes_new_chat", true)
-        }
+        HomeBackgroundSync.attachInternalToken(
+            context,
+            Intent(context, MainActivity::class.java).apply {
+              flags =
+                  Intent.FLAG_ACTIVITY_NEW_TASK or
+                      Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                      Intent.FLAG_ACTIVITY_SINGLE_TOP
+              putExtra("open_route", route)
+              if (sessionId.isNotEmpty()) putExtra("hermes_session_id", sessionId)
+              if (newChat) putExtra("hermes_new_chat", true)
+            },
+        )
     return PendingIntent.getActivity(
         context,
         reqCode,
@@ -1099,20 +1115,29 @@ object RexonWidgets {
 
   private fun httpGet(urlString: String, token: String?): String? {
     val conn =
-        (URL(urlString).openConnection() as HttpURLConnection).apply {
-          requestMethod = "GET"
-          connectTimeout = 8000
-          readTimeout = 8000
-          if (!token.isNullOrEmpty()) {
-            setRequestProperty("Authorization", "Bearer $token")
+        try {
+          (URL(urlString).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8000
+            readTimeout = 8000
+            if (!token.isNullOrEmpty()) {
+              setRequestProperty("Authorization", "Bearer $token")
+            }
           }
+        } catch (_: Exception) {
+          return null
         }
     return try {
       if (conn.responseCode in 200..299) {
         BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
       } else {
+        try {
+          conn.errorStream?.use { it.readBytes() }
+        } catch (_: Exception) {}
         null
       }
+    } catch (_: Exception) {
+      null
     } finally {
       conn.disconnect()
     }

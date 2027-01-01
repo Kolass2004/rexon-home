@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:rexon_home/src/core/theme/app_theme.dart';
+import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/features/home/models/home_models.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 Color eventAccentColor(BuildContext context, CalendarEventItem ev) {
   final rx = context.rx;
@@ -61,10 +61,9 @@ Future<void> openCreateEventInGoogleCalendar(DateTime day) async {
   final start = '${day.year}${p2(day.month)}${p2(day.day)}';
   final next = day.add(const Duration(days: 1));
   final end = '${next.year}${p2(next.month)}${p2(next.day)}';
-  final uri = Uri.parse(
+  await Formatters.safeLaunchExternalUrl(
     'https://calendar.google.com/calendar/render?action=TEMPLATE&dates=$start/$end',
   );
-  await launchUrl(uri, mode: LaunchMode.externalApplication);
 }
 
 void showCalendarEventDetailSheet(
@@ -129,11 +128,8 @@ void showCalendarEventDetailSheet(
                 DetailInfoRow(
                   icon: Icons.place_outlined,
                   text: ev.location!.trim(),
-                  onTap: () => launchUrl(
-                    Uri.parse(
-                      'https://maps.google.com/?q=${Uri.encodeComponent(ev.location!.trim())}',
-                    ),
-                    mode: LaunchMode.externalApplication,
+                  onTap: () => Formatters.safeLaunchExternalUrl(
+                    'https://maps.google.com/?q=${Uri.encodeComponent(ev.location!.trim())}',
                   ),
                 ),
               if (ev.organizer != null && ev.organizer!.trim().isNotEmpty)
@@ -167,10 +163,8 @@ void showCalendarEventDetailSheet(
                   if (ev.meetLink != null && ev.meetLink!.trim().isNotEmpty)
                     Expanded(
                       child: ElevatedButton.icon(
-                        onPressed: () => launchUrl(
-                          Uri.parse(ev.meetLink!),
-                          mode: LaunchMode.externalApplication,
-                        ),
+                        onPressed: () =>
+                            Formatters.safeLaunchExternalUrl(ev.meetLink!),
                         icon: const Icon(Icons.videocam_outlined, size: 18),
                         label: const Text('Join Meet'),
                       ),
@@ -183,10 +177,8 @@ void showCalendarEventDetailSheet(
                   if (ev.htmlLink != null && ev.htmlLink!.isNotEmpty)
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () => launchUrl(
-                          Uri.parse(ev.htmlLink!),
-                          mode: LaunchMode.externalApplication,
-                        ),
+                        onPressed: () =>
+                            Formatters.safeLaunchExternalUrl(ev.htmlLink!),
                         icon: const Icon(Icons.open_in_new_rounded, size: 17),
                         label: const Text('Open in Calendar'),
                       ),

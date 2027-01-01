@@ -872,4 +872,111 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
       isNull,
     );
   });
+
+  test('Security helpers: HTML sanitization, path confinement, scheme filtering, CRLF stripping, and crypto hardening', () async {
+    // 1. HTML email sanitization strips script/iframe/handlers/javascript/meta-refresh.
+    final dirty = '''
+      <html><head>
+        <meta http-equiv="refresh" content="0;url=https://evil.test">
+        <base href="https://evil.test/">
+      </head><body>
+        <script>alert(1)</script>
+        <iframe src="https://evil.test"></iframe>
+        <p onclick="steal()">Hello <a href="JavaScript:alert(2)">click</a>
+        <a href="https://example.com/ok">safe</a></p>
+        <img src="x" onerror=alert(3)>
+      </body></html>
+    ''';
+    final clean = sanitizeEmailHtml(dirty);
+    expect(clean.toLowerCase(), isNot(contains('<script')));
+    expect(clean.toLowerCase(), isNot(contains('<iframe')));
+    expect(clean.toLowerCase(), isNot(contains('<base')));
+    expect(clean.toLowerCase(), isNot(contains('http-equiv')));
+    expect(clean.toLowerCase(), isNot(contains('onclick')));
+    expect(clean.toLowerCase(), isNot(contains('onerror')));
+    expect(clean.toLowerCase(), isNot(contains('javascript:')));
+    expect(clean, contains('https://example.com/ok'));
+
+    // 2. Markdown HTML fallback strips case-insensitive dangerous schemes.
+    final md = htmlToReadableMarkdown('<a href="JaVaScRiPt:alert(1)">Bad</a>');
+    expect(md.toLowerCase(), isNot(contains('javascript:')));
+
+    // 3. RFC-2822 header injection CRLF sanitization.
+    final rawEncoded = await buildRawRfc2822Email(
+      fromEmail: 'user@example.com\r\nBcc: spy@evil.test',
+      to: 'dest@example.com\nCc: spy2@evil.test',
+      subject: 'Hello\r\nX-Injected: 1',
+      body: 'Body',
+    );
+    final rawMail = utf8.decode(base64Url.decode(base64Url.normalize(rawEncoded)));
+    expect(rawMail.contains('\nBcc:'), isFalse);
+    expect(rawMail.contains('\rBcc:'), isFalse);
+    expect(rawMail.contains('\nCc:'), isFalse);
+    expect(rawMail.contains('\nX-Injected:'), isFalse);
+
+    // 4. Path sanitization & confinement.
+    final traversalSanitized = Formatters.sanitizePathSegment('../../etc/passwd');
+    expect(traversalSanitized.contains('/'), isFalse);
+    expect(traversalSanitized.contains('..'), isFalse);
+    expect(Formatters.sanitizePathSegment('..'), 'file');
+    expect(Formatters.sanitizePathSegment('a/b\\c:d*e'), 'a_b_c_d_e');
+    expect(
+      Formatters.isPathWithin('/storage/emulated/0/Download',
+          '/storage/emulated/0/Download/report.pdf'),
+      isTrue,
+    );
+    expect(
+      Formatters.isPathWithin('/storage/emulated/0/Download',
+          '/storage/emulated/0/Download/../../data/secret'),
+      isFalse,
+    );
+    expect(
+      Formatters.isPathWithin('/data/dir', '/data/dir_other/file'),
+      isFalse,
+    );
+
+    // 5. External URL allowlist + constant-time string comparison.
+    expect(Formatters.isSafeExternalUri(Uri.parse('https://rexonspace.in')), isTrue);
+    expect(Formatters.isSafeExternalUri(Uri.parse('mailto:hello@example.com')), isTrue);
+    expect(Formatters.isSafeExternalUri(Uri.parse('javascript:alert(1)')), isFalse);
+    expect(Formatters.isSafeExternalUri(Uri.parse('file:///etc/passwd')), isFalse);
+    expect(Formatters.constantTimeEquals('1234', '1234'), isTrue);
+    expect(Formatters.constantTimeEquals('1234', '1235'), isFalse);
+    expect(Formatters.constantTimeEquals('1234', '12345'), isFalse);
+
+    // 6. TOTP PBKDF2 clamping & KDF check + 7-digit TOTP formatting.
+    expect(
+      () => WrappedVaultKey.fromJson({
+        'salt': base64Encode([1, 2, 3]),
+        'iv': base64Encode([1, 2, 3]),
+        'ciphertext': base64Encode([1, 2, 3]),
+        'mac': base64Encode([1, 2, 3]),
+        'kdf': 'md5',
+      }),
+      throwsFormatException,
+    );
+    final wrappedLowIter = WrappedVaultKey.fromJson({
+      'salt': base64Encode([1, 2, 3]),
+      'iv': base64Encode([1, 2, 3]),
+      'ciphertext': base64Encode([1, 2, 3]),
+      'mac': base64Encode([1, 2, 3]),
+      'kdf': 'pbkdf2-sha256',
+      'iterations': 1,
+    });
+    expect(wrappedLowIter.iterations, 100000);
+
+    final acct7 = TotpAccount(
+      id: 't7',
+      issuer: 'Test',
+      accountName: 'user@test.com',
+      secret: 'JBSWY3DPEHPK3PXP',
+      digits: 7,
+      period: 30,
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
+    final code7 = TotpEngine.generateCode(acct7, at: DateTime.utc(2026, 1, 1, 0, 0, 30));
+    expect(code7.length, 7);
+    expect(TotpEngine.formatCode('1234567'), '123 4567');
+  });
 }

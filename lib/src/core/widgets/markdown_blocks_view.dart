@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/services/image_cache_service.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:rexon_home/src/core/utils/formatters.dart';
 
 class MarkdownBlocksView extends StatefulWidget {
   final String content;
@@ -395,20 +395,10 @@ class _MarkdownBlocksViewState extends State<MarkdownBlocksView> {
 }
 
 Future<void> _launchExternalLink(BuildContext context, String rawHref) async {
-  var normalized = rawHref.trim();
-  if (normalized.isEmpty) return;
-  if (normalized.startsWith('www.')) {
-    normalized = 'https://$normalized';
-  }
-  final uri = Uri.tryParse(normalized);
-  if (uri == null) return;
-  var opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-  if (!opened) {
-    opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
-  }
+  final opened = await Formatters.safeLaunchExternalUrl(rawHref);
   if (!opened && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Could not open $normalized')),
+      SnackBar(content: Text('Could not open ${rawHref.trim()}')),
     );
   }
 }
@@ -430,6 +420,12 @@ class _RichInlineText extends StatefulWidget {
 
 class _RichInlineTextState extends State<_RichInlineText> {
   final List<TapGestureRecognizer> _recognizers = <TapGestureRecognizer>[];
+  List<InlineSpan>? _cachedSpans;
+  String? _lastText;
+  TextStyle? _lastBaseStyle;
+  Color? _lastAccent;
+  Color? _lastTextPrimary;
+  Color? _lastCard;
 
   static final RegExp _tokenRe = RegExp(
     r'`([^`]+)`'
@@ -510,8 +506,21 @@ class _RichInlineTextState extends State<_RichInlineText> {
 
   @override
   Widget build(BuildContext context) {
-    _disposeRecognizers();
     final rx = context.rx;
+    final needsRebuild = _cachedSpans == null ||
+        _lastText != widget.text ||
+        _lastBaseStyle != widget.baseStyle ||
+        _lastAccent != rx.accent ||
+        _lastTextPrimary != rx.textPrimary ||
+        _lastCard != rx.card;
+    if (needsRebuild) {
+      _rebuildSpans(rx);
+    }
+    return Text.rich(TextSpan(style: widget.baseStyle, children: _cachedSpans!));
+  }
+
+  void _rebuildSpans(RexonColors rx) {
+    _disposeRecognizers();
     final spans = <InlineSpan>[];
     final text = widget.text;
     var idx = 0;
@@ -574,7 +583,12 @@ class _RichInlineTextState extends State<_RichInlineText> {
       spans.add(TextSpan(text: text.substring(idx)));
     }
 
-    return Text.rich(TextSpan(style: widget.baseStyle, children: spans));
+    _cachedSpans = spans;
+    _lastText = text;
+    _lastBaseStyle = widget.baseStyle;
+    _lastAccent = rx.accent;
+    _lastTextPrimary = rx.textPrimary;
+    _lastCard = rx.card;
   }
 }
 

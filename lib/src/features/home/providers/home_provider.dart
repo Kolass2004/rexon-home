@@ -115,6 +115,7 @@ class HomeNotifier extends StateNotifier<HomeState> {
   Timer? _fgSyncTimer;
   bool _seededSync = false;
   List<String> _lastRawMailIds = const [];
+  Future<void>? _inFlightGoogleFetch;
 
   HomeNotifier(this._ref) : super(HomeState(quote: _dailyFallback())) {
     _bootstrap();
@@ -166,6 +167,7 @@ class HomeNotifier extends StateNotifier<HomeState> {
         }
       }
 
+      if (!mounted) return;
       state = state.copyWith(
         weather: cachedWeather,
         events: cachedEvents,
@@ -385,10 +387,25 @@ class HomeNotifier extends StateNotifier<HomeState> {
     );
   }
 
-  Future<void> fetchGoogleData({bool triggerBackgroundAlerts = false}) async {
+  Future<void> fetchGoogleData({bool triggerBackgroundAlerts = false}) {
+    final existing = _inFlightGoogleFetch;
+    if (existing != null) return existing;
+    final future = _fetchGoogleDataImpl(
+      triggerBackgroundAlerts: triggerBackgroundAlerts,
+    );
+    _inFlightGoogleFetch = future;
+    future.whenComplete(() {
+      if (identical(_inFlightGoogleFetch, future)) {
+        _inFlightGoogleFetch = null;
+      }
+    });
+    return future;
+  }
+
+  Future<void> _fetchGoogleDataImpl({bool triggerBackgroundAlerts = false}) async {
     final authState = _ref.read(googleAuthProvider);
     final bgEnabled = _ref.read(settingsProvider.select((s) => s.bgSyncEnabled));
-    if (authState.isRestoring) {
+    if (authState.isRestoring || !mounted) {
       return;
     }
     if (!authState.isSignedIn || !authState.hasScopes) {
@@ -406,7 +423,7 @@ class HomeNotifier extends StateNotifier<HomeState> {
     }
 
     final headers = await _ref.read(googleAuthProvider.notifier).getAuthHeaders();
-    if (headers == null) return;
+    if (headers == null || !mounted) return;
 
     await Future.wait([
       _fetchCalendarEvents(headers),

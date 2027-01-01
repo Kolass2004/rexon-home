@@ -72,7 +72,11 @@ pub fn transfer_file(
                 do_upload(transfer_id.clone(), local_path.clone(), remote_path.clone(), sink.clone(), cancel.clone()).await
             }
             TransferDirection::RemoteToLocal => {
-                do_download(transfer_id.clone(), remote_path.clone(), local_path.clone(), sink.clone(), cancel.clone()).await
+                let res = do_download(transfer_id.clone(), remote_path.clone(), local_path.clone(), sink.clone(), cancel.clone()).await;
+                if res.is_err() {
+                    let _ = tokio::fs::remove_file(&local_path).await;
+                }
+                res
             }
         };
 
@@ -156,8 +160,8 @@ async fn do_upload(
 
                 transferred += n as u64;
 
-                if last_report.elapsed().as_millis() >= 100 || transferred == total {
-                    report_progress(&sink, &transfer_id, &file_name, total, transferred, &start);
+                if last_report.elapsed().as_millis() >= 100 {
+                    report_progress(&sink, &transfer_id, &file_name, total, transferred, &start, false);
                     last_report = Instant::now();
                 }
             }
@@ -167,6 +171,7 @@ async fn do_upload(
                 .await
                 .map_err(|e| format!("SFTP close failed: {e}"))?;
 
+            report_progress(&sink, &transfer_id, &file_name, transferred.max(total), transferred, &start, true);
             Ok(())
         })
     })
@@ -228,12 +233,18 @@ async fn do_download(
 
                 transferred += n as u64;
 
-                if last_report.elapsed().as_millis() >= 100 || transferred >= total {
-                    report_progress(&sink, &transfer_id, &file_name, total, transferred, &start);
+                if last_report.elapsed().as_millis() >= 100 {
+                    report_progress(&sink, &transfer_id, &file_name, total, transferred, &start, false);
                     last_report = Instant::now();
                 }
             }
 
+            local_file
+                .flush()
+                .await
+                .map_err(|e| format!("Local flush error: {e}"))?;
+
+            report_progress(&sink, &transfer_id, &file_name, transferred.max(total), transferred, &start, true);
             Ok(())
         })
     })
@@ -247,6 +258,7 @@ fn report_progress(
     total: u64,
     transferred: u64,
     start: &Instant,
+    is_complete: bool,
 ) {
     let elapsed = start.elapsed().as_secs_f64();
     let speed = if elapsed > 0.0 {
@@ -254,15 +266,17 @@ fn report_progress(
     } else {
         0.0
     };
-    let remaining = if speed > 0.0 && total > transferred {
+    let remaining = if !is_complete && speed > 0.0 && total > transferred {
         (total - transferred) as f64 / speed
     } else {
         0.0
     };
-    let pct = if total > 0 {
-        (transferred as f64 / total as f64) * 100.0
-    } else {
+    let pct = if is_complete {
         100.0
+    } else if total > 0 {
+        ((transferred as f64 / total as f64) * 100.0).min(99.9)
+    } else {
+        0.0
     };
 
     let _ = sink.add(TransferProgress {
@@ -273,7 +287,7 @@ fn report_progress(
         percentage: pct,
         speed_bytes_per_sec: speed,
         eta_seconds: remaining,
-        is_complete: transferred >= total && total > 0,
+        is_complete,
         error: String::new(),
     });
 }

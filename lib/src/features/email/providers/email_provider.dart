@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/features/email/models/email_models.dart';
 import 'package:rexon_home/src/features/email/services/gmail_api_client.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
@@ -88,6 +89,7 @@ class EmailNotifier extends StateNotifier<EmailState> {
   Directory? _overrideCacheDir;
   Timer? _searchDebounce;
   bool _prefetching = false;
+  int _refreshGen = 0;
 
   EmailNotifier(
     this._ref, {
@@ -261,13 +263,23 @@ class EmailNotifier extends StateNotifier<EmailState> {
       }
 
       final activeCached = _folderCache[state.folder];
-      if (activeCached != null &&
+      if (mounted &&
+          activeCached != null &&
           activeCached.isNotEmpty &&
           state.messages.isEmpty) {
         state = state.copyWith(
           messages: activeCached,
           isShowingCached: true,
         );
+      }
+
+      if (!loadedFromDisk && _folderCache.isNotEmpty) {
+        unawaited(_writeFoldersDiskCache());
+      }
+      if (loadedFromDisk || _folderCache.isNotEmpty) {
+        // Retire legacy EncryptedSharedPreferences caches once migrated to file storage.
+        unawaited(_storage.delete(key: _cacheKey).catchError((_) {}));
+        unawaited(_storage.delete(key: _threadCacheKey).catchError((_) {}));
       }
     } catch (_) {}
 
@@ -444,12 +456,14 @@ class EmailNotifier extends StateNotifier<EmailState> {
 
   Future<void> refresh({bool force = true}) async {
     await _cacheReadyCompleter.future;
+    if (!mounted) return;
     final auth = _ref.read(googleAuthProvider);
     if (!auth.isSignedIn || !auth.hasScopes) {
       state = state.copyWith(isLoading: false);
       return;
     }
 
+    final gen = ++_refreshGen;
     final requestedFolder = state.folder;
     final queryKey = '${requestedFolder.name}::${state.searchQuery.trim()}';
 
@@ -489,6 +503,7 @@ class EmailNotifier extends StateNotifier<EmailState> {
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       final headers = await _readHeaders();
+      if (!mounted || gen != _refreshGen) return;
       if (headers == null) {
         state = state.copyWith(isLoading: false);
         return;
@@ -498,6 +513,7 @@ class EmailNotifier extends StateNotifier<EmailState> {
         folder: requestedFolder,
         searchQuery: state.searchQuery,
       );
+      if (!mounted || gen != _refreshGen) return;
       if (state.folder == requestedFolder) {
         state = state.copyWith(
           messages: res.messages,
@@ -529,6 +545,7 @@ class EmailNotifier extends StateNotifier<EmailState> {
         unawaited(_prefetchTopThreads(res.messages));
       }
     } catch (e) {
+      if (!mounted || gen != _refreshGen) return;
       state = state.copyWith(
         isLoading: false,
         isShowingCached: state.messages.isNotEmpty,
@@ -1042,10 +1059,14 @@ class EmailNotifier extends StateNotifier<EmailState> {
       dir = await getApplicationDocumentsDirectory();
     }
 
-    final clean =
-        attachment.filename.replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_').trim();
-    final name = clean.isEmpty ? 'attachment' : clean;
+    final name = Formatters.sanitizePathSegment(
+      attachment.filename,
+      fallback: 'attachment',
+    );
     var target = File('${dir.path}/$name');
+    if (!Formatters.isPathWithin(dir.path, target.path)) {
+      throw const GmailApiException('Unsafe attachment filename.');
+    }
     if (await target.exists()) {
       final dot = name.lastIndexOf('.');
       final base = dot > 0 ? name.substring(0, dot) : name;
@@ -1073,6 +1094,7 @@ class EmailNotifier extends StateNotifier<EmailState> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _client.close();
     super.dispose();
   }
 }

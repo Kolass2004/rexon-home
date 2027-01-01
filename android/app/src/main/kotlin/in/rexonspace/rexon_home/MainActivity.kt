@@ -3,6 +3,9 @@ package `in`.rexonspace.rexon_home
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,8 +14,10 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.provider.ContactsContract
 import android.provider.OpenableColumns
+import android.view.WindowManager
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -21,6 +26,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterFragmentActivity() {
@@ -57,6 +63,21 @@ class MainActivity : FlutterFragmentActivity() {
   override fun onResume() {
     super.onResume()
     applyHighRefreshRate()
+  }
+
+  override fun onStop() {
+    releaseRecorder()
+    releasePlayer()
+    super.onStop()
+  }
+
+  override fun onDestroy() {
+    releaseRecorder()
+    releasePlayer()
+    syncExecutor.shutdownNow()
+    prefsExecutor.shutdownNow()
+    contactsExecutor.shutdownNow()
+    super.onDestroy()
   }
 
   private fun applyHighRefreshRate() {
@@ -107,7 +128,12 @@ class MainActivity : FlutterFragmentActivity() {
           if (call.method == "lookupEmailPhotos") {
             val emails = call.argument<List<String>>("emails") ?: emptyList()
             contactsExecutor.execute {
-              val resolved = resolveContactPhotosByEmail(emails)
+              val resolved =
+                  try {
+                    resolveContactPhotosByEmail(emails)
+                  } catch (_: Exception) {
+                    emptyMap<String, String>()
+                  }
               runOnUiThread { result.success(resolved) }
             }
           } else {
@@ -158,16 +184,20 @@ class MainActivity : FlutterFragmentActivity() {
               val seedEndedEvents = call.argument<List<String>>("seedEndedEventKeys")
               val seedBlogs = call.argument<List<String>>("seedBlogIds")
               prefsExecutor.execute {
-                HomeBackgroundSync.configure(
-                    applicationContext,
-                    email,
-                    enabled,
-                    seedMails,
-                    seedEndedEvents,
-                    seedBlogs,
-                )
-                val status = HomeBackgroundSync.getStatus(applicationContext)
-                runOnUiThread { result.success(status) }
+                try {
+                  HomeBackgroundSync.configure(
+                      applicationContext,
+                      email,
+                      enabled,
+                      seedMails,
+                      seedEndedEvents,
+                      seedBlogs,
+                  )
+                  val status = HomeBackgroundSync.getStatus(applicationContext)
+                  runOnUiThread { result.success(status) }
+                } catch (e: Exception) {
+                  runOnUiThread { result.error("SYNC_ERROR", e.message, null) }
+                }
               }
             }
             "seedKnownItems" -> {
@@ -178,34 +208,50 @@ class MainActivity : FlutterFragmentActivity() {
               val hermesCronIds =
                   call.argument<List<String>>("hermesCronIds") ?: emptyList()
               prefsExecutor.execute {
-                HomeBackgroundSync.seedKnownItems(
-                    applicationContext,
-                    mailIds,
-                    endedEventKeys,
-                    blogIds,
-                    hermesCronIds,
-                )
-                runOnUiThread { result.success(true) }
+                try {
+                  HomeBackgroundSync.seedKnownItems(
+                      applicationContext,
+                      mailIds,
+                      endedEventKeys,
+                      blogIds,
+                      hermesCronIds,
+                  )
+                  runOnUiThread { result.success(true) }
+                } catch (e: Exception) {
+                  runOnUiThread { result.error("SYNC_ERROR", e.message, null) }
+                }
               }
             }
             "configureHermes" -> {
               val baseUrl = call.argument<String>("baseUrl") ?: ""
               val apiKey = call.argument<String>("apiKey") ?: ""
               prefsExecutor.execute {
-                HomeBackgroundSync.configureHermes(applicationContext, baseUrl, apiKey)
-                runOnUiThread { result.success(true) }
+                try {
+                  HomeBackgroundSync.configureHermes(applicationContext, baseUrl, apiKey)
+                  runOnUiThread { result.success(true) }
+                } catch (e: Exception) {
+                  runOnUiThread { result.error("SYNC_ERROR", e.message, null) }
+                }
               }
             }
             "syncNow" -> {
               syncExecutor.execute {
-                val ok = HomeBackgroundSync.runSyncNow(applicationContext)
-                runOnUiThread { result.success(ok) }
+                try {
+                  val ok = HomeBackgroundSync.runSyncNow(applicationContext)
+                  runOnUiThread { result.success(ok) }
+                } catch (e: Exception) {
+                  runOnUiThread { result.error("SYNC_ERROR", e.message, null) }
+                }
               }
             }
             "getSyncStatus" -> {
               prefsExecutor.execute {
-                val status = HomeBackgroundSync.getStatus(applicationContext)
-                runOnUiThread { result.success(status) }
+                try {
+                  val status = HomeBackgroundSync.getStatus(applicationContext)
+                  runOnUiThread { result.success(status) }
+                } catch (e: Exception) {
+                  runOnUiThread { result.error("SYNC_ERROR", e.message, null) }
+                }
               }
             }
             "clearAllLocalData" -> {
@@ -297,8 +343,12 @@ class MainActivity : FlutterFragmentActivity() {
                       putExtra(Intent.EXTRA_SUBJECT, subject)
                     }
                 val chooser = Intent.createChooser(sendIntent, subject)
-                startActivity(chooser)
-                result.success(true)
+                try {
+                  startActivity(chooser)
+                  result.success(true)
+                } catch (e: Exception) {
+                  result.error("SHARE_ERROR", e.message, null)
+                }
               }
               else -> result.notImplemented()
             }
@@ -383,6 +433,10 @@ class MainActivity : FlutterFragmentActivity() {
                       setDataSource(path)
                       prepare()
                       setOnCompletionListener { releasePlayer() }
+                      setOnErrorListener { _, _, _ ->
+                        releasePlayer()
+                        true
+                      }
                       start()
                     }
                 mediaPlayer = player
@@ -454,36 +508,66 @@ class MainActivity : FlutterFragmentActivity() {
                     val lat = call.argument<Double>("lat")
                     val lon = call.argument<Double>("lon")
                     val city = call.argument<String>("city")
-                    if (json.isNotEmpty()) {
-                      RexonWidgets.saveWeatherJson(applicationContext, json, lat, lon, city)
+                    prefsExecutor.execute {
+                      try {
+                        if (json.isNotEmpty()) {
+                          RexonWidgets.saveWeatherJson(applicationContext, json, lat, lon, city)
+                        }
+                        runOnUiThread { result.success(true) }
+                      } catch (e: Exception) {
+                        runOnUiThread { result.error("WIDGET_ERROR", e.message, null) }
+                      }
                     }
-                    result.success(true)
                   }
                   "updateStatus" -> {
                     val json = call.argument<String>("json") ?: ""
-                    if (json.isNotEmpty()) {
-                      RexonWidgets.saveStatusJson(applicationContext, json)
+                    prefsExecutor.execute {
+                      try {
+                        if (json.isNotEmpty()) {
+                          RexonWidgets.saveStatusJson(applicationContext, json)
+                        }
+                        runOnUiThread { result.success(true) }
+                      } catch (e: Exception) {
+                        runOnUiThread { result.error("WIDGET_ERROR", e.message, null) }
+                      }
                     }
-                    result.success(true)
                   }
                   "configureStatusUrl" -> {
                     val url = call.argument<String>("url") ?: ""
-                    RexonWidgets.configureStatusUrl(applicationContext, url)
-                    result.success(true)
+                    prefsExecutor.execute {
+                      try {
+                        RexonWidgets.configureStatusUrl(applicationContext, url)
+                        runOnUiThread { result.success(true) }
+                      } catch (e: Exception) {
+                        runOnUiThread { result.error("WIDGET_ERROR", e.message, null) }
+                      }
+                    }
                   }
                   "updateHermes" -> {
                     val json = call.argument<String>("json") ?: ""
-                    if (json.isNotEmpty()) {
-                      RexonWidgets.saveHermesJson(applicationContext, json)
+                    prefsExecutor.execute {
+                      try {
+                        if (json.isNotEmpty()) {
+                          RexonWidgets.saveHermesJson(applicationContext, json)
+                        }
+                        runOnUiThread { result.success(true) }
+                      } catch (e: Exception) {
+                        runOnUiThread { result.error("WIDGET_ERROR", e.message, null) }
+                      }
                     }
-                    result.success(true)
                   }
                   "updateCalendar" -> {
                     val json = call.argument<String>("json") ?: ""
-                    if (json.isNotEmpty()) {
-                      RexonWidgets.saveCalendarJson(applicationContext, json)
+                    prefsExecutor.execute {
+                      try {
+                        if (json.isNotEmpty()) {
+                          RexonWidgets.saveCalendarJson(applicationContext, json)
+                        }
+                        runOnUiThread { result.success(true) }
+                      } catch (e: Exception) {
+                        runOnUiThread { result.error("WIDGET_ERROR", e.message, null) }
+                      }
                     }
-                    result.success(true)
                   }
                   "getInitialWidgetRoute" -> {
                     val payload = pendingWidgetRoute
@@ -507,6 +591,41 @@ class MainActivity : FlutterFragmentActivity() {
                   call.argument<String>("subtitle")
                       ?: "Confirm your fingerprint, face, or device PIN/password"
               authenticateDevice(title, subtitle, result)
+            }
+            "setSecureScreen" -> {
+              val enabled = call.argument<Boolean>("enabled") ?: false
+              runOnUiThread {
+                if (enabled) {
+                  window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                  window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                result.success(true)
+              }
+            }
+            "copySensitive" -> {
+              val label = call.argument<String>("label") ?: "Rexon Authenticator"
+              val text = call.argument<String>("text") ?: ""
+              val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+              if (cm == null) {
+                result.success(false)
+                return@setMethodCallHandler
+              }
+              val clip = ClipData.newPlainText(label, text)
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                clip.description.extras =
+                    PersistableBundle().apply {
+                      val key =
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            ClipDescription.EXTRA_IS_SENSITIVE
+                          } else {
+                            "android.content.extra.IS_SENSITIVE"
+                          }
+                      putBoolean(key, true)
+                    }
+              }
+              cm.setPrimaryClip(clip)
+              result.success(true)
             }
             else -> result.notImplemented()
           }
@@ -652,12 +771,15 @@ class MainActivity : FlutterFragmentActivity() {
 
   private fun handleWidgetRouteIntent(intent: Intent?, fromNewIntent: Boolean) {
     if (intent == null || !intent.hasExtra("open_route")) return
-    val route = intent.getStringExtra("open_route") ?: return
+    val trusted = HomeBackgroundSync.isValidInternalIntent(applicationContext, intent)
+    val route = intent.getStringExtra("open_route")
     val sessionId = intent.getStringExtra("hermes_session_id") ?: ""
     val newChat = intent.getBooleanExtra("hermes_new_chat", false)
     intent.removeExtra("open_route")
     intent.removeExtra("hermes_session_id")
     intent.removeExtra("hermes_new_chat")
+    intent.removeExtra(HomeBackgroundSync.EXTRA_INTERNAL_TOKEN)
+    if (!trusted || route.isNullOrEmpty()) return
     val payload =
         mapOf(
             "route" to route,
@@ -675,8 +797,11 @@ class MainActivity : FlutterFragmentActivity() {
     if (intent == null || intent.hasExtra("open_route") || !intent.hasExtra("hermes_session_id")) {
       return
     }
+    val trusted = HomeBackgroundSync.isValidInternalIntent(applicationContext, intent)
     val sid = intent.getStringExtra("hermes_session_id") ?: ""
     intent.removeExtra("hermes_session_id")
+    intent.removeExtra(HomeBackgroundSync.EXTRA_INTERNAL_TOKEN)
+    if (!trusted) return
     if (fromNewIntent && hermesNotifChannel != null) {
       hermesNotifChannel?.invokeMethod("openSession", sid)
     } else {
@@ -703,12 +828,6 @@ class MainActivity : FlutterFragmentActivity() {
     mediaPlayer = null
   }
 
-  override fun onDestroy() {
-    releaseRecorder()
-    releasePlayer()
-    super.onDestroy()
-  }
-
   private fun handleShareIntent(intent: Intent?, fromNewIntent: Boolean) {
     if (intent == null) return
     val action = intent.action ?: return
@@ -725,24 +844,27 @@ class MainActivity : FlutterFragmentActivity() {
           else -> "choose"
         }
 
-    val stagedFiles = mutableListOf<Map<String, Any>>()
-    for (uri in uris) {
-      val staged = copyUriToCache(uri)
-      if (staged != null) {
-        stagedFiles.add(staged)
-      }
-    }
-    if (stagedFiles.isEmpty()) return
-
-    val payload = mapOf("target" to target, "files" to stagedFiles)
-
-    // Clear action so configuration changes don't re-trigger the same share intent.
+    // Clear action immediately so configuration changes don't re-trigger the same share intent.
     intent.action = Intent.ACTION_MAIN
 
-    if (fromNewIntent && shareChannel != null) {
-      shareChannel?.invokeMethod("onShareReceived", payload)
-    } else {
-      pendingSharePayload = payload
+    syncExecutor.execute {
+      val stagedFiles = mutableListOf<Map<String, Any>>()
+      for (uri in uris) {
+        val staged = copyUriToCache(uri)
+        if (staged != null) {
+          stagedFiles.add(staged)
+        }
+      }
+      if (stagedFiles.isEmpty()) return@execute
+
+      val payload = mapOf("target" to target, "files" to stagedFiles)
+      runOnUiThread {
+        if (fromNewIntent && shareChannel != null) {
+          shareChannel?.invokeMethod("onShareReceived", payload)
+        } else {
+          pendingSharePayload = payload
+        }
+      }
     }
   }
 
@@ -782,11 +904,45 @@ class MainActivity : FlutterFragmentActivity() {
     return result.toList()
   }
 
+  private fun isPrivateAppFileUri(uri: Uri): Boolean {
+    if (!"file".equals(uri.scheme, ignoreCase = true)) return false
+    val rawPath = uri.path ?: return true
+    val canonical =
+        try {
+          File(rawPath).canonicalPath
+        } catch (_: Exception) {
+          return true
+        }
+    val restrictedRoots = mutableListOf<String>()
+    for (dir in listOfNotNull(filesDir, cacheDir, codeCacheDir, noBackupFilesDir)) {
+      try {
+        restrictedRoots.add(dir.canonicalPath)
+      } catch (_: Exception) {}
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      try {
+        restrictedRoots.add(dataDir.canonicalPath)
+      } catch (_: Exception) {}
+    }
+    restrictedRoots.add("/data/data/$packageName")
+    restrictedRoots.add("/data/user/")
+    return restrictedRoots.any { root ->
+      if (root == "/data/user/") {
+        canonical.contains("/$packageName/") || canonical.endsWith("/$packageName")
+      } else {
+        canonical == root || canonical.startsWith("$root/")
+      }
+    }
+  }
+
   private fun copyUriToCache(uri: Uri): Map<String, Any>? {
     return try {
+      if (isPrivateAppFileUri(uri)) return null
       val dir = File(cacheDir, "shared_incoming").apply { mkdirs() }
       val originalName = resolveDisplayName(uri) ?: "shared_${System.currentTimeMillis()}"
-      val safeName = originalName.replace(Regex("[/\\\\:*?\"<>|]"), "_")
+      val safeName =
+          originalName.replace(Regex("[/\\\\:*?\"<>|\\x00]"), "_").replace("..", "_").trim()
+              .ifEmpty { "shared_${System.currentTimeMillis()}" }
       val destFile = File(dir, "${System.currentTimeMillis()}_$safeName")
 
       contentResolver.openInputStream(uri)?.use { input ->
@@ -802,7 +958,7 @@ class MainActivity : FlutterFragmentActivity() {
 
       mapOf(
           "path" to destFile.absolutePath,
-          "name" to originalName,
+          "name" to safeName,
           "size" to destFile.length(),
       )
     } catch (_: Exception) {
@@ -861,77 +1017,84 @@ class MainActivity : FlutterFragmentActivity() {
               ContactsContract.CommonDataKinds.Email.PHOTO_THUMBNAIL_URI,
               ContactsContract.CommonDataKinds.Email.PHOTO_URI,
           )
-      val wantedList = wanted.toList()
-      val placeholders = wantedList.joinToString(",") { "?" }
-      val selection = "LOWER(${ContactsContract.CommonDataKinds.Email.ADDRESS}) IN ($placeholders)"
-      val selectionArgs = wantedList.toTypedArray()
-      contentResolver
-          .query(
-              ContactsContract.CommonDataKinds.Email.CONTENT_URI,
-              projection,
-              selection,
-              selectionArgs,
-              null,
-          )
-          ?.use { cursor ->
-            val addrIdx =
-                cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.ADDRESS)
-            val idIdx =
-                cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.CONTACT_ID)
-            val thumbIdx =
-                cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.PHOTO_THUMBNAIL_URI)
-            val photoIdx =
-                cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.PHOTO_URI)
-            while (cursor.moveToNext()) {
-              val email =
-                  (if (addrIdx >= 0) cursor.getString(addrIdx) else null)?.trim()?.lowercase()
-                      ?: continue
-              if (!wanted.contains(email) || out.containsKey(email)) continue
+      val digest = MessageDigest.getInstance("SHA-256")
+      for (chunk in wanted.toList().chunked(200)) {
+        val placeholders = chunk.joinToString(",") { "?" }
+        val selection = "LOWER(${ContactsContract.CommonDataKinds.Email.ADDRESS}) IN ($placeholders)"
+        val selectionArgs = chunk.toTypedArray()
+        contentResolver
+            .query(
+                ContactsContract.CommonDataKinds.Email.CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                null,
+            )
+            ?.use { cursor ->
+              val addrIdx =
+                  cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.ADDRESS)
+              val idIdx =
+                  cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.CONTACT_ID)
+              val thumbIdx =
+                  cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.PHOTO_THUMBNAIL_URI)
+              val photoIdx =
+                  cursor.getColumnIndex(ContactsContract.CommonDataKinds.Email.PHOTO_URI)
+              while (cursor.moveToNext()) {
+                val email =
+                    (if (addrIdx >= 0) cursor.getString(addrIdx) else null)?.trim()?.lowercase()
+                        ?: continue
+                if (!wanted.contains(email) || out.containsKey(email)) continue
 
-              val thumbStr = if (thumbIdx >= 0) cursor.getString(thumbIdx) else null
-              val photoStr = if (photoIdx >= 0) cursor.getString(photoIdx) else null
-              val contactId = if (idIdx >= 0) cursor.getLong(idIdx) else -1L
-              val target = File(photoDir, "${email.hashCode().toUInt().toString(16)}.img")
+                val thumbStr = if (thumbIdx >= 0) cursor.getString(thumbIdx) else null
+                val photoStr = if (photoIdx >= 0) cursor.getString(photoIdx) else null
+                val contactId = if (idIdx >= 0) cursor.getLong(idIdx) else -1L
+                val emailHash =
+                    digest
+                        .digest(email.toByteArray(Charsets.UTF_8))
+                        .take(16)
+                        .joinToString("") { "%02x".format(it) }
+                val target = File(photoDir, "$emailHash.img")
 
-              var saved = false
-              val uriStr = photoStr ?: thumbStr
-              if (!uriStr.isNullOrEmpty()) {
-                try {
-                  contentResolver.openInputStream(Uri.parse(uriStr))?.use { input ->
-                    val bytes = input.readBytes()
-                    if (bytes.isNotEmpty()) {
-                      target.writeBytes(bytes)
-                      saved = true
-                    }
-                  }
-                } catch (_: Exception) {}
-              }
-              if (!saved && contactId >= 0L) {
-                try {
-                  val contactUri =
-                      android.content.ContentUris.withAppendedId(
-                          ContactsContract.Contacts.CONTENT_URI,
-                          contactId,
-                      )
-                  ContactsContract.Contacts.openContactPhotoInputStream(
-                          contentResolver,
-                          contactUri,
-                          true,
-                      )
-                      ?.use { input ->
-                        val bytes = input.readBytes()
-                        if (bytes.isNotEmpty()) {
-                          target.writeBytes(bytes)
-                          saved = true
-                        }
+                var saved = false
+                val uriStr = photoStr ?: thumbStr
+                if (!uriStr.isNullOrEmpty()) {
+                  try {
+                    contentResolver.openInputStream(Uri.parse(uriStr))?.use { input ->
+                      val bytes = input.readBytes()
+                      if (bytes.isNotEmpty()) {
+                        target.writeBytes(bytes)
+                        saved = true
                       }
-                } catch (_: Exception) {}
-              }
-              if (saved && target.exists() && target.length() > 0L) {
-                out[email] = target.absolutePath
+                    }
+                  } catch (_: Exception) {}
+                }
+                if (!saved && contactId >= 0L) {
+                  try {
+                    val contactUri =
+                        android.content.ContentUris.withAppendedId(
+                            ContactsContract.Contacts.CONTENT_URI,
+                            contactId,
+                        )
+                    ContactsContract.Contacts.openContactPhotoInputStream(
+                            contentResolver,
+                            contactUri,
+                            true,
+                        )
+                        ?.use { input ->
+                          val bytes = input.readBytes()
+                          if (bytes.isNotEmpty()) {
+                            target.writeBytes(bytes)
+                            saved = true
+                          }
+                        }
+                  } catch (_: Exception) {}
+                }
+                if (saved && target.exists() && target.length() > 0L) {
+                  out[email] = target.absolutePath
+                }
               }
             }
-          }
+      }
     } catch (_: Exception) {}
     return out
   }

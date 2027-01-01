@@ -58,6 +58,10 @@ class _AppShellState extends ConsumerState<AppShell>
     });
     Future.microtask(() {
       if (!mounted) return;
+      ref.read(statusProvider.notifier).setActiveContext(
+            foreground: true,
+            statusTabActive: _selectedIndex == 2,
+          );
       final auth = ref.read(googleAuthProvider);
       if (auth.isSignedIn && auth.hasScopes) {
         unawaited(
@@ -129,6 +133,9 @@ class _AppShellState extends ConsumerState<AppShell>
     if (!mounted) return;
     if (_selectedIndex != idx) {
       setState(() => _selectedIndex = idx);
+      ref.read(statusProvider.notifier).setActiveContext(
+            statusTabActive: idx == 2,
+          );
     }
     if (_pageController.hasClients) {
       final currentPage = _pageController.page?.round() ?? _selectedIndex;
@@ -178,7 +185,12 @@ class _AppShellState extends ConsumerState<AppShell>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    final isForeground = state == AppLifecycleState.resumed;
+    ref.read(statusProvider.notifier).setActiveContext(
+          foreground: isForeground,
+          statusTabActive: _selectedIndex == 2,
+        );
+    if (isForeground) {
       ref.read(homeProvider.notifier).fetchGoogleData();
       unawaited(
         ref.read(calendarProvider.notifier).ensureRangeLoaded(DateTime.now()),
@@ -264,6 +276,9 @@ class _AppShellState extends ConsumerState<AppShell>
         onPageChanged: (idx) {
           if (!_isAnimatingTab && idx != _selectedIndex && mounted) {
             setState(() => _selectedIndex = idx);
+            ref.read(statusProvider.notifier).setActiveContext(
+                  statusTabActive: idx == 2,
+                );
           }
         },
         children: [

@@ -467,9 +467,15 @@ String htmlToReadableMarkdown(String html) {
     ),
     (m) {
       final url = m.group(1)?.trim() ?? '';
+      final lowerUrl = url.toLowerCase();
       final inner =
           m.group(2)?.replaceAll(RegExp(r'<[^>]+>'), '').trim() ?? '';
-      if (url.isEmpty || url.startsWith('javascript:')) return inner;
+      if (url.isEmpty ||
+          lowerUrl.startsWith('javascript:') ||
+          lowerUrl.startsWith('vbscript:') ||
+          lowerUrl.startsWith('data:')) {
+        return inner;
+      }
       final label = inner.isEmpty ? url : inner;
       return '[$label]($url)';
     },
@@ -519,10 +525,15 @@ String htmlToReadableMarkdown(String html) {
   return s.trim();
 }
 
+String _sanitizeHeaderValue(String raw) {
+  return raw.replaceAll(RegExp(r'[\r\n\x00]+'), ' ').trim();
+}
+
 String _encodeRfc2047Header(String text) {
-  final isAscii = text.codeUnits.every((u) => u >= 32 && u <= 126);
-  if (isAscii) return text;
-  return '=?UTF-8?B?${base64.encode(utf8.encode(text))}?=';
+  final clean = _sanitizeHeaderValue(text);
+  final isAscii = clean.codeUnits.every((u) => u >= 32 && u <= 126);
+  if (isAscii) return clean;
+  return '=?UTF-8?B?${base64.encode(utf8.encode(clean))}?=';
 }
 
 /// Builds a base64url-encoded RFC 2822 raw email payload (supports multipart attachments).
@@ -538,16 +549,22 @@ Future<String> buildRawRfc2822Email({
   List<String>? attachmentNames,
 }) async {
   final buf = StringBuffer();
-  if (fromEmail.trim().isNotEmpty) {
-    buf.writeln('From: ${fromEmail.trim()}');
+  final cleanFrom = _sanitizeHeaderValue(fromEmail);
+  final cleanTo = _sanitizeHeaderValue(to);
+  final cleanCc = _sanitizeHeaderValue(cc);
+  final cleanBcc = _sanitizeHeaderValue(bcc);
+  final cleanReplyTo = inReplyTo != null ? _sanitizeHeaderValue(inReplyTo) : '';
+
+  if (cleanFrom.isNotEmpty) {
+    buf.writeln('From: $cleanFrom');
   }
-  buf.writeln('To: ${to.trim()}');
-  if (cc.trim().isNotEmpty) buf.writeln('Cc: ${cc.trim()}');
-  if (bcc.trim().isNotEmpty) buf.writeln('Bcc: ${bcc.trim()}');
-  buf.writeln('Subject: ${_encodeRfc2047Header(subject.trim())}');
-  if (inReplyTo != null && inReplyTo.trim().isNotEmpty) {
-    buf.writeln('In-Reply-To: ${inReplyTo.trim()}');
-    buf.writeln('References: ${inReplyTo.trim()}');
+  buf.writeln('To: $cleanTo');
+  if (cleanCc.isNotEmpty) buf.writeln('Cc: $cleanCc');
+  if (cleanBcc.isNotEmpty) buf.writeln('Bcc: $cleanBcc');
+  buf.writeln('Subject: ${_encodeRfc2047Header(subject)}');
+  if (cleanReplyTo.isNotEmpty) {
+    buf.writeln('In-Reply-To: $cleanReplyTo');
+    buf.writeln('References: $cleanReplyTo');
   }
   buf.writeln('MIME-Version: 1.0');
 
@@ -576,7 +593,8 @@ Future<String> buildRawRfc2822Email({
           : file.uri.pathSegments.last;
       final mimeType = lookupMimeType(filename) ?? 'application/octet-stream';
       final bytes = await file.readAsBytes();
-      final safeName = filename.replaceAll('"', '');
+      final safeName = _sanitizeHeaderValue(filename)
+          .replaceAll(RegExp(r'["\\/]+'), '_');
 
       buf.writeln('--$boundary');
       buf.writeln('Content-Type: $mimeType; name="$safeName"');

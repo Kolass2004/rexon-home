@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/features/authenticator/services/totp_crypto_service.dart';
 
 class DeviceAuthCapabilities {
@@ -105,7 +106,17 @@ class DeviceAuthService {
     await _storage.write(key: _fallbackPinHashKey, value: hash);
   }
 
+  static int _failedAttempts = 0;
+  static DateTime? _lockoutUntil;
+
+  static Duration? remainingLockout() {
+    if (_lockoutUntil == null) return null;
+    final diff = _lockoutUntil!.difference(DateTime.now());
+    return diff.isNegative ? null : diff;
+  }
+
   static Future<bool> verifyFallbackPasscode(String passcode) async {
+    if (remainingLockout() != null) return false;
     final saltB64 = await _storage.read(key: _fallbackPinSaltKey);
     final expectedHash = await _storage.read(key: _fallbackPinHashKey);
     if (saltB64 == null || expectedHash == null) return false;
@@ -113,7 +124,41 @@ class DeviceAuthService {
       passcode,
       base64Decode(saltB64),
     );
-    return hash == expectedHash;
+    final ok = Formatters.constantTimeEquals(hash, expectedHash);
+    if (ok) {
+      _failedAttempts = 0;
+      _lockoutUntil = null;
+    } else {
+      _failedAttempts++;
+      if (_failedAttempts >= 5) {
+        _lockoutUntil = DateTime.now().add(const Duration(seconds: 30));
+        _failedAttempts = 0;
+      }
+    }
+    return ok;
+  }
+
+  static Future<void> setSecureScreen(bool enabled) async {
+    try {
+      await _channel.invokeMethod<bool>(
+        'setSecureScreen',
+        {'enabled': enabled},
+      );
+    } catch (_) {}
+  }
+
+  static Future<void> copySensitive(
+    String text, {
+    String label = 'TOTP Code',
+  }) async {
+    try {
+      final copied = await _channel.invokeMethod<bool>(
+        'copySensitive',
+        {'label': label, 'text': text},
+      );
+      if (copied == true) return;
+    } catch (_) {}
+    await Clipboard.setData(ClipboardData(text: text));
   }
 }
 

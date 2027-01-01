@@ -1,6 +1,72 @@
+import 'dart:io';
+
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class Formatters {
+  /// Constant-time string comparison to avoid timing side-channels on MAC/hash checks.
+  static bool constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
+
+  /// Sanitizes an untrusted filename or single path segment to prevent path traversal (`../`).
+  static String sanitizePathSegment(
+    String raw, {
+    String fallback = 'file',
+  }) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty || trimmed == '.' || trimmed == '..') {
+      return fallback;
+    }
+    var clean = trimmed
+        .replaceAll(RegExp(r'[\x00-\x1f\x7f\\/:*?"<>|]+'), '_')
+        .replaceAll('..', '_')
+        .trim();
+    while (clean.startsWith('.')) {
+      clean = clean.substring(1).trim();
+    }
+    if (clean.isEmpty || clean == '.' || clean == '..') {
+      return fallback;
+    }
+    return clean;
+  }
+
+  /// Verifies [childPath] stays cleanly contained under [parentPath] after normalization.
+  static bool isPathWithin(String parentPath, String childPath) {
+    final parentNorm = Directory(parentPath).absolute.uri.normalizePath().path;
+    final childNorm = File(childPath).absolute.uri.normalizePath().path;
+    final prefix = parentNorm.endsWith('/') ? parentNorm : '$parentNorm/';
+    return childNorm.startsWith(prefix);
+  }
+
+  /// Allowlist check for external URL launches (`http`, `https`, `mailto`, `tel`).
+  static bool isSafeExternalUri(Uri? uri) {
+    if (uri == null || !uri.hasScheme) return false;
+    final scheme = uri.scheme.toLowerCase();
+    return scheme == 'https' ||
+        scheme == 'http' ||
+        scheme == 'mailto' ||
+        scheme == 'tel';
+  }
+
+  /// Safely launches an external URL only if its scheme passes [isSafeExternalUri].
+  static Future<bool> safeLaunchExternalUrl(
+    String rawUrl, {
+    LaunchMode mode = LaunchMode.externalApplication,
+  }) async {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (!isSafeExternalUri(uri)) return false;
+    try {
+      return await launchUrl(uri!, mode: mode);
+    } catch (_) {
+      return false;
+    }
+  }
   /// Format byte counts to human readable strings (e.g. 1.2 MB, 45.6 KB).
   static String formatBytes(int bytes) {
     if (bytes <= 0) return '0 B';

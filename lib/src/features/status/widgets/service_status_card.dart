@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
+import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/features/status/models/status_models.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class ServiceStatusCard extends StatefulWidget {
   final ServiceStatusInfo service;
@@ -45,10 +45,7 @@ class _ServiceStatusCardState extends State<ServiceStatusCard> {
         onTap: hasReason
             ? () => setState(() => _expanded = !_expanded)
             : (publicUrl != null && publicUrl.isNotEmpty
-                ? () => launchUrl(
-                      Uri.parse(publicUrl),
-                      mode: LaunchMode.externalApplication,
-                    )
+                ? () => Formatters.safeLaunchExternalUrl(publicUrl)
                 : null),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Column(

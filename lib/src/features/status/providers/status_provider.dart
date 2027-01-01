@@ -51,6 +51,8 @@ class StatusNotifier extends StateNotifier<StatusState> {
   Timer? _downGraceTimer;
   Timer? _retryTimer;
   bool _inFlight = false;
+  bool _isForeground = true;
+  bool _isStatusTabActive = false;
   DateTime? _firstFailureAt;
   String? _pendingError;
   String _baseUrl = 'https://apistatus.rexonspace.in';
@@ -59,6 +61,19 @@ class StatusNotifier extends StateNotifier<StatusState> {
   StatusNotifier() : super(const StatusState(isLoading: true)) {
     _restartTimer();
     fetchStatus();
+  }
+
+  void setActiveContext({bool? foreground, bool? statusTabActive}) {
+    final prevForeground = _isForeground;
+    final prevTab = _isStatusTabActive;
+    if (foreground != null) _isForeground = foreground;
+    if (statusTabActive != null) _isStatusTabActive = statusTabActive;
+    if (prevForeground != _isForeground || prevTab != _isStatusTabActive) {
+      _restartTimer();
+      if (_isForeground && (_isStatusTabActive || !prevForeground)) {
+        fetchStatus(silent: true);
+      }
+    }
   }
 
   void configure({required String baseUrl, required int pollSeconds}) {
@@ -85,8 +100,12 @@ class StatusNotifier extends StateNotifier<StatusState> {
 
   void _restartTimer() {
     _timer?.cancel();
-    if (_pollSeconds <= 0) return;
-    _timer = Timer.periodic(Duration(seconds: _pollSeconds), (_) {
+    _timer = null;
+    if (_pollSeconds <= 0 || !_isForeground) return;
+    // Poll aggressively (e.g. 2s) when Server Care is visible; back off gently off-tab.
+    final effectiveSec =
+        _isStatusTabActive ? _pollSeconds : math.max(_pollSeconds, 10);
+    _timer = Timer.periodic(Duration(seconds: effectiveSec), (_) {
       fetchStatus(silent: true);
     });
   }
@@ -98,7 +117,7 @@ class StatusNotifier extends StateNotifier<StatusState> {
     }
 
     _inFlight = true;
-    if (!silent) {
+    if (!silent && mounted) {
       state = state.copyWith(isLoading: true, clearError: true);
       if (state.data == null) {
         // Start a 5-second grace window on explicit / initial loads too.
@@ -108,6 +127,7 @@ class StatusNotifier extends StateNotifier<StatusState> {
 
     try {
       final response = await _dio.get<Map<String, dynamic>>('$_baseUrl/');
+      if (!mounted) return;
       final body = response.data;
       if (body == null) {
         throw Exception('Empty status response');
@@ -127,6 +147,7 @@ class StatusNotifier extends StateNotifier<StatusState> {
       );
       unawaited(HomeWidgetBridge.updateStatus(payload, lastRefreshed: now));
     } catch (e) {
+      if (!mounted) return;
       final errStr = _formatStatusError(e);
       final now = DateTime.now();
       _firstFailureAt ??= now;
@@ -146,6 +167,7 @@ class StatusNotifier extends StateNotifier<StatusState> {
         // and schedule a retry inside the grace window in case it recovers.
         final remaining = _downGraceDuration - elapsed;
         _downGraceTimer ??= Timer(remaining, () {
+          if (!mounted) return;
           if (_pendingError != null && _firstFailureAt != null) {
             final msg = _pendingError!;
             state = state.copyWith(isLoading: false, error: msg);
@@ -154,6 +176,7 @@ class StatusNotifier extends StateNotifier<StatusState> {
         });
         _retryTimer?.cancel();
         _retryTimer = Timer(const Duration(seconds: 2), () {
+          if (!mounted) return;
           if (_firstFailureAt != null && !_inFlight) {
             fetchStatus(silent: true);
           }

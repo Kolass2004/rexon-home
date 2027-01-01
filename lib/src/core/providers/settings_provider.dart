@@ -120,10 +120,11 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     } catch (_) {
       // Keep defaults on read failure.
     }
-    state = state.copyWith(isLoaded: true);
+    if (mounted) state = state.copyWith(isLoaded: true);
   }
 
   Future<void> _save(AppSettings next) async {
+    if (!mounted) return;
     state = next;
     try {
       await _storage.write(key: _settingsKey, value: jsonEncode(next.toJson()));

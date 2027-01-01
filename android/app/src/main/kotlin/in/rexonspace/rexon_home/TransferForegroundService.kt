@@ -26,18 +26,11 @@ class TransferForegroundService : Service() {
 
     val action = intent?.action ?: ACTION_UPDATE
     if (action == ACTION_STOP) {
-      isRunning = false
-      releaseLocks()
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-        stopForeground(STOP_FOREGROUND_REMOVE)
-      } else {
-        @Suppress("DEPRECATION")
-        stopForeground(true)
-      }
-      stopSelf()
+      stopSelfAndClear()
       return START_NOT_STICKY
     }
 
+    activeInstance = this
     val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Transferring files"
     val body = intent?.getStringExtra(EXTRA_BODY) ?: "In progress..."
     val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
@@ -60,8 +53,26 @@ class TransferForegroundService : Service() {
     return START_NOT_STICKY
   }
 
+  private fun stopSelfAndClear() {
+    isRunning = false
+    if (activeInstance === this) {
+      activeInstance = null
+    }
+    releaseLocks()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      stopForeground(STOP_FOREGROUND_REMOVE)
+    } else {
+      @Suppress("DEPRECATION")
+      stopForeground(true)
+    }
+    stopSelf()
+  }
+
   override fun onDestroy() {
     isRunning = false
+    if (activeInstance === this) {
+      activeInstance = null
+    }
     releaseLocks()
     super.onDestroy()
   }
@@ -124,6 +135,7 @@ class TransferForegroundService : Service() {
     private const val NOTIF_PROGRESS_ID = 2001
 
     @Volatile private var isRunning = false
+    @Volatile private var activeInstance: TransferForegroundService? = null
 
     fun update(
         context: Context,
@@ -141,11 +153,13 @@ class TransferForegroundService : Service() {
             putExtra(EXTRA_PROGRESS, progress.coerceIn(0, 100))
             putExtra(EXTRA_INDETERMINATE, indeterminate)
           }
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        context.startForegroundService(intent)
-      } else {
-        context.startService(intent)
-      }
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          context.startForegroundService(intent)
+        } else {
+          context.startService(intent)
+        }
+      } catch (_: Exception) {}
     }
 
     fun finish(
@@ -155,13 +169,12 @@ class TransferForegroundService : Service() {
         isError: Boolean,
     ) {
       ensureChannels(context)
-      if (isRunning) {
+      val instance = activeInstance
+      if (instance != null) {
+        instance.stopSelfAndClear()
+      } else if (isRunning) {
         try {
-          val stopIntent =
-              Intent(context, TransferForegroundService::class.java).apply {
-                action = ACTION_STOP
-              }
-          context.startService(stopIntent)
+          context.stopService(Intent(context, TransferForegroundService::class.java))
         } catch (_: Exception) {}
       }
 
@@ -175,7 +188,7 @@ class TransferForegroundService : Service() {
               Notification.Builder(context)
             }
 
-        val pi = appLaunchPendingIntent(context, 2002 + title.hashCode())
+        val pi = appLaunchPendingIntent(context, 2002 + (title.hashCode() and 0x3FF))
         builder
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,9 +6,47 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
+import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/core/widgets/markdown_blocks_view.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+
+/// Strips active script/frame/handler payloads from untrusted email HTML while preserving layout.
+String sanitizeEmailHtml(String rawHtml) {
+  var s = rawHtml.trim();
+  // Remove active embedded tags and their contents.
+  s = s.replaceAll(
+    RegExp(
+      r'<(script|iframe|object|embed|applet|base)\b[^>]*>[\s\S]*?</\1>',
+      caseSensitive: false,
+    ),
+    '',
+  );
+  // Remove self-closing/unclosed active tags and meta-refresh redirects.
+  s = s.replaceAll(
+    RegExp(
+      r'<(script|iframe|object|embed|applet|base|meta\b[^>]*http-equiv\s*=\s*["\x27]?refresh["\x27]?)[^>]*>',
+      caseSensitive: false,
+    ),
+    '',
+  );
+  // Strip inline DOM event handlers (onload=..., onclick=..., etc.).
+  s = s.replaceAll(
+    RegExp(
+      r'''\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)''',
+      caseSensitive: false,
+    ),
+    '',
+  );
+  // Neutralize javascript:/vbscript:/data:text/html schemes in href/src attributes.
+  s = s.replaceAllMapped(
+    RegExp(
+      r'''(href|src)\s*=\s*(["\x27])\s*(?:javascript|vbscript|data\s*:\s*text/html):[^"\x27]*\2''',
+      caseSensitive: false,
+    ),
+    (m) => '${m.group(1)}=${m.group(2)}#${m.group(2)}',
+  );
+  return s;
+}
 
 /// Builds a clean full-width Gmail-style HTML document that scales wide
 /// fixed-width tables proportionally without crushing layouts.
@@ -15,7 +54,7 @@ String buildEmailWebDocument({
   required String rawHtml,
   required bool darkMode,
 }) {
-  final cleanedHtml = rawHtml.trim().replaceAll(
+  final cleanedHtml = sanitizeEmailHtml(rawHtml).replaceAll(
         RegExp(
           r'<meta\b[^>]*name=["\x27]viewport["\x27][^>]*>',
           caseSensitive: false,
@@ -185,6 +224,13 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
     }
   }
 
+  @override
+  void dispose() {
+    unawaited(_controller?.clearLocalStorage());
+    _controller = null;
+    super.dispose();
+  }
+
   void _initWebView() {
     final ctrl = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -217,23 +263,16 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
             );
           },
           onNavigationRequest: (req) {
-            final url = req.url;
-            if (url == 'https://mail.google.com/' ||
-                url == 'about:blank' ||
-                url.startsWith('data:')) {
+            final url = req.url.trim();
+            final lower = url.toLowerCase();
+            if (!_loaded && lower == 'about:blank') {
               return NavigationDecision.navigate;
             }
-            if (url.startsWith('http://') ||
-                url.startsWith('https://') ||
-                url.startsWith('mailto:') ||
-                url.startsWith('tel:')) {
-              final uri = Uri.tryParse(url);
-              if (uri != null) {
-                launchUrl(uri, mode: LaunchMode.externalApplication);
-              }
-              return NavigationDecision.prevent;
+            final uri = Uri.tryParse(url);
+            if (Formatters.isSafeExternalUri(uri)) {
+              Formatters.safeLaunchExternalUrl(url);
             }
-            return NavigationDecision.navigate;
+            return NavigationDecision.prevent;
           },
         ),
       );
@@ -246,7 +285,7 @@ class _HtmlEmailViewState extends State<HtmlEmailView> {
       rawHtml: widget.html,
       darkMode: widget.darkSurface,
     );
-    _controller?.loadHtmlString(doc, baseUrl: 'https://mail.google.com/');
+    _controller?.loadHtmlString(doc);
   }
 
   @override

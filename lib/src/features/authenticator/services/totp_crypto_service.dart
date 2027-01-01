@@ -64,9 +64,15 @@ class WrappedVaultKey {
       };
 
   factory WrappedVaultKey.fromJson(Map<String, dynamic> json) {
+    final kdf = json['kdf'] as String? ?? 'pbkdf2-sha256';
+    if (kdf != 'pbkdf2-sha256') {
+      throw FormatException('Unsupported key-wrapping KDF: $kdf');
+    }
+    final rawIters = (json['iterations'] as num?)?.toInt() ?? 120000;
+    final clampedIters = rawIters.clamp(100000, 1000000);
     return WrappedVaultKey(
-      kdf: json['kdf'] as String? ?? 'pbkdf2-sha256',
-      iterations: (json['iterations'] as num?)?.toInt() ?? 120000,
+      kdf: kdf,
+      iterations: clampedIters,
       salt: json['salt'] as String? ?? '',
       iv: json['iv'] as String? ?? '',
       ct: json['ct'] as String? ?? '',
@@ -139,6 +145,10 @@ class TotpCryptoService {
     required WrappedVaultKey wrapped,
     required String passphrase,
   }) async {
+    if (wrapped.kdf != 'pbkdf2-sha256') {
+      throw FormatException('Unsupported KDF: ${wrapped.kdf}');
+    }
+    final safeIterations = wrapped.iterations.clamp(100000, 1000000);
     final salt = base64Decode(wrapped.salt);
     final iv = base64Decode(wrapped.iv);
     final ct = base64Decode(wrapped.ct);
@@ -146,7 +156,7 @@ class TotpCryptoService {
     final kek = await _deriveKek(
       passphrase,
       salt,
-      iterations: wrapped.iterations,
+      iterations: safeIterations,
     );
     final plain = await _aesGcm.decrypt(
       SecretBox(ct, nonce: iv, mac: mac),

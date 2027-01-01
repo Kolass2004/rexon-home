@@ -44,6 +44,8 @@ class DriveApiClient {
               ),
             );
 
+  void close() => _dio.close();
+
   String _extractError(Object error) {
     if (error is DioException) {
       final data = error.response?.data;

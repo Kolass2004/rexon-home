@@ -114,6 +114,7 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
   );
 
   bool _initialized = false;
+  final Map<int, Future<void>> _inFlightYears = {};
 
   CalendarNotifier(this._ref)
       : super(
@@ -152,7 +153,7 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
       }
     } catch (_) {}
 
-    if (initial.isNotEmpty) {
+    if (initial.isNotEmpty && mounted) {
       state = state.copyWith(events: initial);
     }
 
@@ -303,10 +304,33 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
       return;
     }
 
+    final existing = _inFlightYears[anchor.year];
+    if (existing != null) {
+      return existing;
+    }
+
+    final future = _loadRangeImpl(neededStart, neededEnd, forceRefresh: forceRefresh);
+    _inFlightYears[anchor.year] = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_inFlightYears[anchor.year], future)) {
+        _inFlightYears.remove(anchor.year);
+      }
+    }
+  }
+
+  Future<void> _loadRangeImpl(
+    DateTime neededStart,
+    DateTime neededEnd, {
+    required bool forceRefresh,
+  }) async {
+    if (!mounted) return;
     state = state.copyWith(loading: true, clearError: true);
     try {
       final headers =
           await _ref.read(googleAuthProvider.notifier).getAuthHeaders();
+      if (!mounted) return;
       if (headers == null) {
         state = state.copyWith(loading: false);
         return;
@@ -327,6 +351,7 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
         );
         fetchedAll.addAll(calEvents);
       }
+      if (!mounted) return;
 
       final merged = forceRefresh
           ? _replaceWindowEvents(state.events, fetchedAll, neededStart, neededEnd)
@@ -357,6 +382,7 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
       // Persist up to 200 events near current window for instant startup.
       unawaited(_persistCache(merged));
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(
         loading: false,
         error: _formatApiError(e),
@@ -557,6 +583,12 @@ class CalendarNotifier extends StateNotifier<CalendarState> {
       }
     }
     return 'Could not load calendar events';
+  }
+
+  @override
+  void dispose() {
+    _dio.close();
+    super.dispose();
   }
 }
 

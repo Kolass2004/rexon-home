@@ -37,21 +37,23 @@ class _HermesChatScreenState extends ConsumerState<HermesChatScreen>
   String _sessionFilter = '';
   bool _drawerShowCron = false;
   bool _hasTypedText = false;
+  late final HermesNotifier _hermesNotifier;
+  bool _scrollThrottleActive = false;
 
   @override
   void initState() {
     super.initState();
     HermesChatScreen.isRouteOpen = true;
+    _hermesNotifier = ref.read(hermesProvider.notifier);
     WidgetsBinding.instance.addObserver(this);
     _inputCtrl.addListener(_onInputChanged);
     Future.microtask(() {
       if (!mounted) return;
-      final notifier = ref.read(hermesProvider.notifier);
-      notifier.setChatViewportVisible(
+      _hermesNotifier.setChatViewportVisible(
         true,
         sessionId: ref.read(hermesProvider).activeSessionId,
       );
-      notifier.fetchCronSessions();
+      _hermesNotifier.fetchCronSessions();
     });
   }
 
@@ -80,7 +82,7 @@ class _HermesChatScreenState extends ConsumerState<HermesChatScreen>
   void dispose() {
     HermesChatScreen.isRouteOpen = false;
     WidgetsBinding.instance.removeObserver(this);
-    ref.read(hermesProvider.notifier).setChatViewportVisible(false);
+    _hermesNotifier.setChatViewportVisible(false);
     _recordTimer?.cancel();
     HermesAudioBridge.stopAudio();
     if (_isRecording) {
@@ -93,7 +95,18 @@ class _HermesChatScreenState extends ConsumerState<HermesChatScreen>
     super.dispose();
   }
 
-  void _scrollToBottom() {
+  void _scrollToBottom({bool immediate = false}) {
+    if (!immediate && _scrollThrottleActive) return;
+    _scrollThrottleActive = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollThrottleActive = false;
+      if (_scrollCtrl.hasClients) {
+        _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+      }
+    });
+  }
+
+  void _animateScrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(
@@ -112,11 +125,11 @@ class _HermesChatScreenState extends ConsumerState<HermesChatScreen>
 
     _inputCtrl.clear();
     setState(() => _pendingAttachments.clear());
-    _scrollToBottom();
+    _animateScrollToBottom();
     await ref
         .read(hermesProvider.notifier)
         .sendMessage(text: text, attachments: atts);
-    _scrollToBottom();
+    _animateScrollToBottom();
   }
 
   Future<void> _pickAttachment(HermesAttachmentKind kind) async {
@@ -485,10 +498,10 @@ class _HermesChatScreenState extends ConsumerState<HermesChatScreen>
         _scrollToBottom();
       }
       if (prev?.activeSessionId != next.activeSessionId) {
-        ref.read(hermesProvider.notifier).setChatViewportVisible(
-              true,
-              sessionId: next.activeSessionId,
-            );
+        _hermesNotifier.setChatViewportVisible(
+          true,
+          sessionId: next.activeSessionId,
+        );
       }
     });
 

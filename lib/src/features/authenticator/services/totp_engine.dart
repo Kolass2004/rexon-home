@@ -96,14 +96,14 @@ class TotpEngine {
         ((digest[offset + 2] & 0xff) << 8) |
         (digest[offset + 3] & 0xff);
 
-    final digits = account.digits == 8 ? 8 : 6;
+    final digits = account.digits.clamp(6, 8);
     final mod = pow(10, digits).toInt();
     final otp = binary % mod;
     return otp.toString().padLeft(digits, '0');
   }
 
   static String formatCode(String code) {
-    if (code.length == 6) {
+    if (code.length == 6 || code.length == 7) {
       return '${code.substring(0, 3)} ${code.substring(3)}';
     }
     if (code.length == 8) {

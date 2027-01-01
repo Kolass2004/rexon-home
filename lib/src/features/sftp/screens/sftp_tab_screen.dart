@@ -21,9 +21,11 @@ class SftpTabScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final sftpState = ref.watch(sftpProvider);
+    final connected = ref.watch(
+      sftpProvider.select((s) => s.status == ConnectionStatus.connected),
+    );
 
-    if (sftpState.status == ConnectionStatus.connected) {
+    if (connected) {
       return FileBrowserScreen(
         onDisconnect: () {},
         onUploadLocalToCloud: onUploadLocalToCloud,

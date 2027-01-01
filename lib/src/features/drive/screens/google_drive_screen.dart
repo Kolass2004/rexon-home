@@ -12,7 +12,6 @@ import 'package:rexon_home/src/features/drive/models/drive_models.dart';
 import 'package:rexon_home/src/features/drive/providers/drive_provider.dart';
 import 'package:rexon_home/src/features/drive/widgets/drive_transfer_banner.dart';
 import 'package:rexon_home/src/features/home/providers/google_auth_provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class GoogleDriveScreen extends ConsumerStatefulWidget {
   const GoogleDriveScreen({super.key});
@@ -122,6 +121,7 @@ class _GoogleDriveScreenState extends ConsumerState<GoogleDriveScreen> {
         ],
       ),
     );
+    ctrl.dispose();
     if (name == null || name.isEmpty || !mounted) return;
     final created = await ref.read(driveProvider.notifier).createFolder(name);
     if (!mounted) return;
@@ -156,6 +156,7 @@ class _GoogleDriveScreenState extends ConsumerState<GoogleDriveScreen> {
         ],
       ),
     );
+    ctrl.dispose();
     if (newName == null || newName.isEmpty || !mounted) return;
     final ok =
         await ref.read(driveProvider.notifier).renameItem(item, newName);
@@ -204,9 +205,7 @@ class _GoogleDriveScreenState extends ConsumerState<GoogleDriveScreen> {
   }
 
   Future<void> _openInBrowser(DriveFileItem item) async {
-    final uri = Uri.tryParse(item.directShareUrl);
-    if (uri == null) return;
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
+    await Formatters.safeLaunchExternalUrl(item.directShareUrl);
   }
 
   Future<void> _confirmDeletePermanently(DriveFileItem item) async {

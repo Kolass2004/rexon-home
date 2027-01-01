@@ -768,14 +768,16 @@ Future<void> _confirmAndStartSftpUpload(
     },
   );
 
+  final remoteDirText = pathCtrl.text.trim();
+  pathCtrl.dispose();
   if (confirmed != true) return;
 
-  final remoteDir = pathCtrl.text.trim().isEmpty ? '/' : pathCtrl.text.trim();
+  final remoteDir = remoteDirText.isEmpty ? '/' : remoteDirText;
   for (final f in files) {
     ref.read(transferProvider.notifier).startUpload(
           localPath: f.path,
           remotePath: remoteDir,
-          fileName: f.name,
+          fileName: Formatters.sanitizePathSegment(f.name),
         );
   }
 

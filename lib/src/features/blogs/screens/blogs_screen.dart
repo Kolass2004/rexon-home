@@ -3,10 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rexon_home/src/core/services/image_cache_service.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
+import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/features/blogs/models/blog_models.dart';
 import 'package:rexon_home/src/features/blogs/providers/blogs_provider.dart';
 import 'package:rexon_home/src/features/blogs/screens/blog_reader_screen.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class BlogsScreen extends ConsumerStatefulWidget {
   const BlogsScreen({super.key});
@@ -97,9 +97,8 @@ class _BlogsScreenState extends ConsumerState<BlogsScreen> {
                           _HeaderCircleButton(
                             icon: Icons.public_rounded,
                             tooltip: 'Open web feed',
-                            onTap: () => launchUrl(
-                              Uri.parse('https://www.rexonspace.in/blogs'),
-                              mode: LaunchMode.externalApplication,
+                            onTap: () => Formatters.safeLaunchExternalUrl(
+                              'https://www.rexonspace.in/blogs',
                             ),
                           ),
                         ],

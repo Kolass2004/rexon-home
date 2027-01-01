@@ -5,12 +5,16 @@
 use flutter_rust_bridge::frb;
 use russh::client;
 use russh::keys::PublicKeyOrCertificate;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::Mutex;
+use tokio::time::timeout;
 use once_cell::sync::Lazy;
 use std::time::Duration;
 
 static SSH_SESSION: Lazy<Mutex<Option<SshState>>> = Lazy::new(|| Mutex::new(None));
+static CONNECTED: AtomicBool = AtomicBool::new(false);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 
 // Private internal state struct not exposed to FRB
 struct SshState {
@@ -63,62 +67,100 @@ pub async fn connect_sftp(
     let addr = format!("{}:{}", host, port);
 
     // 1. TCP + SSH handshake
-    let mut handle = match client::connect(config_arc, &*addr, SshHandler {}).await {
-        Ok(h) => h,
-        Err(e) => {
+    let mut handle = match timeout(CONNECT_TIMEOUT, client::connect(config_arc, &*addr, SshHandler {})).await {
+        Ok(Ok(h)) => h,
+        Ok(Err(e)) => {
             return ConnectResult {
                 success: false,
                 message: format!("SSH connect failed: {e}"),
                 home_dir: String::new(),
             };
         }
+        Err(_) => {
+            return ConnectResult {
+                success: false,
+                message: "SSH connect timed out".into(),
+                home_dir: String::new(),
+            };
+        }
     };
 
     // 2. Authenticate
-    match handle.authenticate_password(&username, &password).await {
-        Ok(russh::client::AuthResult::Success) => {}
-        Ok(_) => {
+    match timeout(CONNECT_TIMEOUT, handle.authenticate_password(&username, &password)).await {
+        Ok(Ok(russh::client::AuthResult::Success)) => {}
+        Ok(Ok(_)) => {
             return ConnectResult {
                 success: false,
                 message: "Authentication rejected".into(),
                 home_dir: String::new(),
             };
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             return ConnectResult {
                 success: false,
                 message: format!("Auth error: {e}"),
                 home_dir: String::new(),
             };
         }
+        Err(_) => {
+            return ConnectResult {
+                success: false,
+                message: "SSH authentication timed out".into(),
+                home_dir: String::new(),
+            };
+        }
     }
 
     // 3. Open SFTP subsystem
-    let channel = match handle.channel_open_session().await {
-        Ok(c) => c,
-        Err(e) => {
+    let channel = match timeout(CONNECT_TIMEOUT, handle.channel_open_session()).await {
+        Ok(Ok(c)) => c,
+        Ok(Err(e)) => {
             return ConnectResult {
                 success: false,
                 message: format!("Channel open failed: {e}"),
                 home_dir: String::new(),
             };
         }
+        Err(_) => {
+            return ConnectResult {
+                success: false,
+                message: "Channel open timed out".into(),
+                home_dir: String::new(),
+            };
+        }
     };
 
-    if let Err(e) = channel.request_subsystem(true, "sftp").await {
-        return ConnectResult {
-            success: false,
-            message: format!("SFTP subsystem request failed: {e}"),
-            home_dir: String::new(),
-        };
+    match timeout(CONNECT_TIMEOUT, channel.request_subsystem(true, "sftp")).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            return ConnectResult {
+                success: false,
+                message: format!("SFTP subsystem request failed: {e}"),
+                home_dir: String::new(),
+            };
+        }
+        Err(_) => {
+            return ConnectResult {
+                success: false,
+                message: "SFTP subsystem timed out".into(),
+                home_dir: String::new(),
+            };
+        }
     }
 
-    let sftp = match russh_sftp::client::SftpSession::new(channel.into_stream()).await {
-        Ok(s) => s,
-        Err(e) => {
+    let sftp = match timeout(CONNECT_TIMEOUT, russh_sftp::client::SftpSession::new(channel.into_stream())).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => {
             return ConnectResult {
                 success: false,
                 message: format!("SFTP session init failed: {e}"),
+                home_dir: String::new(),
+            };
+        }
+        Err(_) => {
+            return ConnectResult {
+                success: false,
+                message: "SFTP session init timed out".into(),
                 home_dir: String::new(),
             };
         }
@@ -137,6 +179,7 @@ pub async fn connect_sftp(
         user: username.clone(),
         password: password.clone(),
     });
+    CONNECTED.store(true, Ordering::SeqCst);
 
     ConnectResult {
         success: true,
@@ -148,6 +191,7 @@ pub async fn connect_sftp(
 /// Disconnect from the current server.
 pub async fn disconnect_sftp() -> bool {
     let mut lock = SSH_SESSION.lock().await;
+    CONNECTED.store(false, Ordering::SeqCst);
     if let Some(state) = lock.take() {
         let _ = state.sftp.close().await;
         let _ = state
@@ -163,10 +207,7 @@ pub async fn disconnect_sftp() -> bool {
 /// Check if we are currently connected.
 #[frb(sync)]
 pub fn is_connected() -> bool {
-    SSH_SESSION
-        .try_lock()
-        .map(|g| g.is_some())
-        .unwrap_or(false)
+    CONNECTED.load(Ordering::SeqCst)
 }
 
 /// Ping active SFTP session to keep connection alive.

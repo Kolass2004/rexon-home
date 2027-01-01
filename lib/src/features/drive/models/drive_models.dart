@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:rexon_home/src/core/utils/formatters.dart';
 
 const String kDriveFolderMime = 'application/vnd.google-apps.folder';
 const String kGoogleDocMime = 'application/vnd.google-apps.document';
@@ -182,9 +183,10 @@ class DriveFileItem {
 
   /// Filename safe for saving onto local filesystem (appending extension if exported).
   String localDownloadFilename([DriveExportSpec? exportSpec]) {
-    final sanitized =
-        name.replaceAll(RegExp(r'[\\/:*?"<>|]+'), '_').trim();
-    final base = sanitized.isEmpty ? 'drive_file_$id' : sanitized;
+    final base = Formatters.sanitizePathSegment(
+      name,
+      fallback: 'drive_file_$id',
+    );
     final spec = exportSpec ?? defaultExportSpec;
     if (spec == null) return base;
     if (base.toLowerCase().endsWith(spec.extension.toLowerCase())) return base;

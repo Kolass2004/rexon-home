@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:rexon_home/src/core/utils/formatters.dart';
 import 'package:rexon_home/src/rust/api/file_system.dart';
 
 class LocalStorageState {
@@ -76,9 +77,11 @@ class LocalStorageNotifier extends StateNotifier<LocalStorageState> {
 
   /// Load files in specified local directory.
   Future<void> loadDirectory(String path) async {
+    if (!mounted) return;
     state = state.copyWith(isLoading: true);
     try {
       final nodes = await listLocalDir(path: path, sortBy: state.sortBy);
+      if (!mounted) return;
       state = state.copyWith(
         currentPath: path,
         files: nodes,
@@ -86,6 +89,7 @@ class LocalStorageNotifier extends StateNotifier<LocalStorageState> {
         errorMessage: null,
       );
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(
         isLoading: false,
         errorMessage: e.toString(),
@@ -118,13 +122,18 @@ class LocalStorageNotifier extends StateNotifier<LocalStorageState> {
   }
 
   Future<bool> createFolder(String folderName) async {
-    final path = '${state.currentPath}/$folderName';
+    final safeName = Formatters.sanitizePathSegment(folderName, fallback: '');
+    final path = '${state.currentPath}/$safeName';
+    if (safeName.isEmpty || !Formatters.isPathWithin(state.currentPath, path)) {
+      if (mounted) state = state.copyWith(errorMessage: 'Invalid folder name');
+      return false;
+    }
     try {
       await createLocalDir(path: path);
       await loadDirectory(state.currentPath);
       return true;
     } catch (e) {
-      state = state.copyWith(errorMessage: e.toString());
+      if (mounted) state = state.copyWith(errorMessage: e.toString());
       return false;
     }
   }
@@ -135,44 +144,59 @@ class LocalStorageNotifier extends StateNotifier<LocalStorageState> {
       await loadDirectory(state.currentPath);
       return true;
     } catch (e) {
-      state = state.copyWith(errorMessage: e.toString());
+      if (mounted) state = state.copyWith(errorMessage: e.toString());
       return false;
     }
   }
 
   Future<bool> renameItem(FileNode item, String newName) async {
     final parentDir = Directory(item.path).parent.path;
-    final newPath = '$parentDir/$newName';
+    final safeName = Formatters.sanitizePathSegment(newName, fallback: '');
+    final newPath = '$parentDir/$safeName';
+    if (safeName.isEmpty || !Formatters.isPathWithin(parentDir, newPath)) {
+      if (mounted) state = state.copyWith(errorMessage: 'Invalid name');
+      return false;
+    }
     try {
       await renameLocal(oldPath: item.path, newPath: newPath);
       await loadDirectory(state.currentPath);
       return true;
     } catch (e) {
-      state = state.copyWith(errorMessage: e.toString());
+      if (mounted) state = state.copyWith(errorMessage: e.toString());
       return false;
     }
   }
 
   Future<bool> moveItem(FileNode item, String targetDir) async {
-    final newPath = '$targetDir/${item.name}';
+    final safeName = Formatters.sanitizePathSegment(item.name);
+    final newPath = '$targetDir/$safeName';
+    if (!Formatters.isPathWithin(targetDir, newPath)) {
+      if (mounted) state = state.copyWith(errorMessage: 'Invalid destination');
+      return false;
+    }
     try {
       await renameLocal(oldPath: item.path, newPath: newPath);
       await loadDirectory(state.currentPath);
       return true;
     } catch (e) {
-      state = state.copyWith(errorMessage: e.toString());
+      if (mounted) state = state.copyWith(errorMessage: e.toString());
       return false;
     }
   }
 
   Future<bool> copyItem(FileNode item, String targetDir) async {
-    final newPath = '$targetDir/${item.name}';
+    final safeName = Formatters.sanitizePathSegment(item.name);
+    final newPath = '$targetDir/$safeName';
+    if (!Formatters.isPathWithin(targetDir, newPath)) {
+      if (mounted) state = state.copyWith(errorMessage: 'Invalid destination');
+      return false;
+    }
     try {
       await copyLocal(srcPath: item.path, dstPath: newPath);
       await loadDirectory(state.currentPath);
       return true;
     } catch (e) {
-      state = state.copyWith(errorMessage: e.toString());
+      if (mounted) state = state.copyWith(errorMessage: e.toString());
       return false;
     }
   }

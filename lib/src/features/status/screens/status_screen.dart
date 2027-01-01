@@ -112,119 +112,135 @@ class StatusScreen extends ConsumerWidget {
             ? rx.danger
             : rx.warning;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
-      children: [
-        // Samsung Device Care Hero Card
-        OneUiCard(
-          radius: 26,
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [rx.briefStart, rx.briefMid, rx.briefEnd],
-          ),
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
-          child: Row(
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          sliver: SliverList.list(
             children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  color: bannerColor.withValues(alpha: 0.16),
-                  shape: BoxShape.circle,
+              // Samsung Device Care Hero Card
+              OneUiCard(
+                radius: 26,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [rx.briefStart, rx.briefMid, rx.briefEnd],
                 ),
-                child: Icon(
-                  isAllGood
-                      ? Icons.verified_rounded
-                      : isMajor
-                          ? Icons.error_outline_rounded
-                          : Icons.warning_amber_rounded,
-                  size: 28,
-                  color: bannerColor,
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 18),
+                child: Row(
                   children: [
-                    Text(
-                      payload.globalLabel,
-                      style: AppTheme.headerStyle(
-                        fontSize: 18,
-                        color: rx.textPrimary,
+                    Container(
+                      width: 52,
+                      height: 52,
+                      decoration: BoxDecoration(
+                        color: bannerColor.withValues(alpha: 0.16),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        isAllGood
+                            ? Icons.verified_rounded
+                            : isMajor
+                                ? Icons.error_outline_rounded
+                                : Icons.warning_amber_rounded,
+                        size: 28,
+                        color: bannerColor,
                       ),
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      statusState.lastRefreshed != null
-                          ? 'Updated ${Formatters.formatClockTime(statusState.lastRefreshed!)}'
-                          : 'System online',
-                      style: TextStyle(fontSize: 12, color: rx.textSecondary),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            payload.globalLabel,
+                            style: AppTheme.headerStyle(
+                              fontSize: 18,
+                              color: rx.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            statusState.lastRefreshed != null
+                                ? 'Updated ${Formatters.formatClockTime(statusState.lastRefreshed!)}'
+                                : 'System online',
+                            style:
+                                TextStyle(fontSize: 12, color: rx.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 11,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color:
+                            rx.surface.withValues(alpha: isDark ? 0.6 : 0.85),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${payload.availableCount}/${payload.serviceCount} up',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: bannerColor,
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                decoration: BoxDecoration(
-                  color: rx.surface.withValues(alpha: isDark ? 0.6 : 0.85),
-                  borderRadius: BorderRadius.circular(999),
+              if (payload.system != null) ...[
+                const SizedBox(height: 16),
+                SystemMetricsGrid(system: payload.system!),
+                const SizedBox(height: 14),
+                TelemetryChartCard(
+                  history: statusState.history,
+                  diskPercent: payload.system!.disk?.percent ?? 0,
                 ),
-                child: Text(
-                  '${payload.availableCount}/${payload.serviceCount} up',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: bannerColor,
-                  ),
+              ],
+              const SizedBox(height: 20),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Row(
+                  children: [
+                    Icon(Icons.dns_outlined, size: 16, color: rx.accent),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Services',
+                      style: AppTheme.headerStyle(
+                        fontSize: 16,
+                        color: rx.textPrimary,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${payload.serviceCount} monitored',
+                      style: TextStyle(fontSize: 12, color: rx.textMuted),
+                    ),
+                  ],
                 ),
               ),
+              const SizedBox(height: 10),
             ],
           ),
         ),
-
-        if (payload.system != null) ...[
-          const SizedBox(height: 16),
-          SystemMetricsGrid(system: payload.system!),
-          const SizedBox(height: 14),
-          TelemetryChartCard(
-            history: statusState.history,
-            diskPercent: payload.system!.disk?.percent ?? 0,
-          ),
-        ],
-
-        const SizedBox(height: 20),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            children: [
-              Icon(Icons.dns_outlined, size: 16, color: rx.accent),
-              const SizedBox(width: 8),
-              Text(
-                'Services',
-                style: AppTheme.headerStyle(
-                  fontSize: 16,
-                  color: rx.textPrimary,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                '${payload.serviceCount} monitored',
-                style: TextStyle(fontSize: 12, color: rx.textMuted),
-              ),
-            ],
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 28),
+          sliver: SliverList.builder(
+            itemCount: payload.services.length,
+            itemBuilder: (context, index) {
+              final service = payload.services[index];
+              return ServiceStatusCard(
+                service: service,
+                onQuickSftp: service.isSshService && onOpenSftpForHost != null
+                    ? () => onOpenSftpForHost!(service.key, service.description)
+                    : null,
+              );
+            },
           ),
         ),
-        const SizedBox(height: 10),
-        for (final service in payload.services)
-          ServiceStatusCard(
-            service: service,
-            onQuickSftp: service.isSshService && onOpenSftpForHost != null
-                ? () => onOpenSftpForHost!(service.key, service.description)
-                : null,
-          ),
       ],
     );
   }

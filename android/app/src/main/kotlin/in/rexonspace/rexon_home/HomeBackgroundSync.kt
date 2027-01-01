@@ -22,15 +22,19 @@ import com.google.android.gms.tasks.Tasks
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
@@ -46,14 +50,19 @@ object HomeBackgroundSync {
   private const val KEY_MAIL_SEEDED = "mail_seeded"
   private const val KEY_CAL_SEEDED = "cal_seeded"
   private const val KEY_NOTIFIED_EVENTS = "notified_event_keys"
+  private const val KEY_NOTIFIED_EVENTS_ORDER = "notified_event_order_json"
   private const val KEY_SEEN_BLOGS = "seen_blog_ids"
+  private const val KEY_SEEN_BLOGS_ORDER = "seen_blog_order_json"
   private const val KEY_BLOG_SEEDED = "blog_seeded"
   private const val KEY_HERMES_URL = "hermes_base_url"
   private const val KEY_HERMES_KEY = "hermes_api_key"
   private const val KEY_SEEN_HERMES_CRONS = "seen_hermes_cron_ids"
+  private const val KEY_SEEN_HERMES_CRONS_ORDER = "seen_hermes_cron_order_json"
   private const val KEY_HERMES_CRON_SEEDED = "hermes_cron_seeded"
   private const val KEY_HERMES_JOB_RUNS = "hermes_job_last_runs_json"
   private const val KEY_LAST_SYNC_MS = "last_sync_ms"
+  private const val KEY_INTENT_SECRET = "internal_intent_secret"
+  const val EXTRA_INTERNAL_TOKEN = "rexon_internal_token"
 
   private const val DEFAULT_HERMES_URL = "https://hermes-api.rexonspace.in"
   private const val DEFAULT_HERMES_KEY =
@@ -79,9 +88,13 @@ object HomeBackgroundSync {
           Scope("https://www.googleapis.com/auth/gmail.readonly"),
       )
 
-  private fun loadOrderedSeenMailIds(prefs: android.content.SharedPreferences): LinkedHashSet<String> {
+  private fun loadOrderedIds(
+      prefs: android.content.SharedPreferences,
+      jsonKey: String,
+      legacySetKey: String,
+  ): LinkedHashSet<String> {
     val result = LinkedHashSet<String>()
-    val jsonRaw = prefs.getString(KEY_SEEN_MAIL_ORDER, null)
+    val jsonRaw = prefs.getString(jsonKey, null)
     if (!jsonRaw.isNullOrEmpty()) {
       try {
         val arr = JSONArray(jsonRaw)
@@ -92,7 +105,7 @@ object HomeBackgroundSync {
       } catch (_: Exception) {}
     }
     // Migrate legacy unordered StringSet once without dropping entries.
-    val legacy = prefs.getStringSet(KEY_SEEN_MAILS, null)
+    val legacy = prefs.getStringSet(legacySetKey, null)
     if (!legacy.isNullOrEmpty()) {
       for (id in legacy) {
         if (id.isNotEmpty()) result.add(id)
@@ -105,6 +118,31 @@ object HomeBackgroundSync {
     if (ids.size <= limit) return ids.toList()
     val list = ids.toList()
     return list.subList(list.size - limit, list.size)
+  }
+
+  fun getInternalIntentToken(context: Context): String {
+    synchronized(prefsLock) {
+      val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      val existing = prefs.getString(KEY_INTENT_SECRET, null)
+      if (!existing.isNullOrEmpty()) return existing
+      val generated = UUID.randomUUID().toString()
+      prefs.edit().putString(KEY_INTENT_SECRET, generated).commit()
+      return generated
+    }
+  }
+
+  fun attachInternalToken(context: Context, intent: Intent): Intent {
+    return intent.putExtra(EXTRA_INTERNAL_TOKEN, getInternalIntentToken(context))
+  }
+
+  fun isValidInternalIntent(context: Context, intent: Intent?): Boolean {
+    val supplied = intent?.getStringExtra(EXTRA_INTERNAL_TOKEN) ?: return false
+    if (supplied.isEmpty()) return false
+    val expected = getInternalIntentToken(context)
+    return MessageDigest.isEqual(
+        supplied.toByteArray(Charsets.UTF_8),
+        expected.toByteArray(Charsets.UTF_8),
+    )
   }
 
   fun configure(
@@ -121,13 +159,12 @@ object HomeBackgroundSync {
       val accountChanged = !email.isNullOrEmpty() && prevEmail != null && prevEmail != email
 
       val seenMails =
-          if (accountChanged) LinkedHashSet<String>()
-          else loadOrderedSeenMailIds(prefs)
+          if (accountChanged) LinkedHashSet()
+          else loadOrderedIds(prefs, KEY_SEEN_MAIL_ORDER, KEY_SEEN_MAILS)
       val notifiedEvents =
-          if (accountChanged) mutableSetOf()
-          else prefs.getStringSet(KEY_NOTIFIED_EVENTS, emptySet())?.toMutableSet() ?: mutableSetOf()
-      val seenBlogs =
-          prefs.getStringSet(KEY_SEEN_BLOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
+          if (accountChanged) LinkedHashSet()
+          else loadOrderedIds(prefs, KEY_NOTIFIED_EVENTS_ORDER, KEY_NOTIFIED_EVENTS)
+      val seenBlogs = loadOrderedIds(prefs, KEY_SEEN_BLOGS_ORDER, KEY_SEEN_BLOGS)
 
       var mailSeeded = if (accountChanged) false else prefs.getBoolean(KEY_MAIL_SEEDED, false)
       var mailWatermarkMs = if (accountChanged) 0L else prefs.getLong(KEY_MAIL_WATERMARK_MS, 0L)
@@ -144,17 +181,21 @@ object HomeBackgroundSync {
         }
       }
       if (!seedEndedEventKeys.isNullOrEmpty()) {
-        notifiedEvents.addAll(seedEndedEventKeys)
+        for (k in seedEndedEventKeys) {
+          if (k.isNotEmpty()) notifiedEvents.add(k)
+        }
         calSeeded = true
       }
       if (!seedBlogIds.isNullOrEmpty()) {
-        seenBlogs.addAll(seedBlogIds)
+        for (id in seedBlogIds) {
+          if (id.isNotEmpty()) seenBlogs.add(id)
+        }
         blogSeeded = true
       }
 
       val trimmedMails = trimOrderedIds(seenMails, MAX_SEEN_MAIL_IDS)
-      val trimmedEvents = notifiedEvents.toList().takeLast(120).toSet()
-      val trimmedBlogs = seenBlogs.toList().takeLast(150).toSet()
+      val trimmedEvents = trimOrderedIds(notifiedEvents, 120)
+      val trimmedBlogs = trimOrderedIds(seenBlogs, 150)
 
       prefs
           .edit()
@@ -163,8 +204,10 @@ object HomeBackgroundSync {
           .putString(KEY_SEEN_MAIL_ORDER, JSONArray(trimmedMails).toString())
           .remove(KEY_SEEN_MAILS)
           .putLong(KEY_MAIL_WATERMARK_MS, mailWatermarkMs)
-          .putStringSet(KEY_NOTIFIED_EVENTS, trimmedEvents)
-          .putStringSet(KEY_SEEN_BLOGS, trimmedBlogs)
+          .putString(KEY_NOTIFIED_EVENTS_ORDER, JSONArray(trimmedEvents).toString())
+          .remove(KEY_NOTIFIED_EVENTS)
+          .putString(KEY_SEEN_BLOGS_ORDER, JSONArray(trimmedBlogs).toString())
+          .remove(KEY_SEEN_BLOGS)
           .putBoolean(KEY_MAIL_SEEDED, mailSeeded)
           .putBoolean(KEY_CAL_SEEDED, calSeeded)
           .putBoolean(KEY_BLOG_SEEDED, blogSeeded)
@@ -188,13 +231,11 @@ object HomeBackgroundSync {
   ) {
     synchronized(prefsLock) {
       val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-      val seenMails = loadOrderedSeenMailIds(prefs)
-      val notifiedEvents =
-          prefs.getStringSet(KEY_NOTIFIED_EVENTS, emptySet())?.toMutableSet() ?: mutableSetOf()
-      val seenBlogs =
-          prefs.getStringSet(KEY_SEEN_BLOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
+      val seenMails = loadOrderedIds(prefs, KEY_SEEN_MAIL_ORDER, KEY_SEEN_MAILS)
+      val notifiedEvents = loadOrderedIds(prefs, KEY_NOTIFIED_EVENTS_ORDER, KEY_NOTIFIED_EVENTS)
+      val seenBlogs = loadOrderedIds(prefs, KEY_SEEN_BLOGS_ORDER, KEY_SEEN_BLOGS)
       val seenCrons =
-          prefs.getStringSet(KEY_SEEN_HERMES_CRONS, emptySet())?.toMutableSet() ?: mutableSetOf()
+          loadOrderedIds(prefs, KEY_SEEN_HERMES_CRONS_ORDER, KEY_SEEN_HERMES_CRONS)
 
       var mailWatermarkMs = prefs.getLong(KEY_MAIL_WATERMARK_MS, 0L)
       if (mailIds.isNotEmpty()) {
@@ -205,26 +246,32 @@ object HomeBackgroundSync {
           mailWatermarkMs = System.currentTimeMillis()
         }
       }
-      if (endedEventKeys.isNotEmpty()) {
-        notifiedEvents.addAll(endedEventKeys)
+      for (k in endedEventKeys) {
+        if (k.isNotEmpty()) notifiedEvents.add(k)
       }
-      if (blogIds.isNotEmpty()) {
-        seenBlogs.addAll(blogIds)
+      for (id in blogIds) {
+        if (id.isNotEmpty()) seenBlogs.add(id)
       }
-      if (hermesCronIds.isNotEmpty()) {
-        seenCrons.addAll(hermesCronIds)
+      for (id in hermesCronIds) {
+        if (id.isNotEmpty()) seenCrons.add(id)
       }
 
       val trimmedMails = trimOrderedIds(seenMails, MAX_SEEN_MAIL_IDS)
+      val trimmedEvents = trimOrderedIds(notifiedEvents, 120)
+      val trimmedBlogs = trimOrderedIds(seenBlogs, 150)
+      val trimmedCrons = trimOrderedIds(seenCrons, 150)
 
       prefs
           .edit()
           .putString(KEY_SEEN_MAIL_ORDER, JSONArray(trimmedMails).toString())
           .remove(KEY_SEEN_MAILS)
           .putLong(KEY_MAIL_WATERMARK_MS, mailWatermarkMs)
-          .putStringSet(KEY_NOTIFIED_EVENTS, notifiedEvents.toList().takeLast(120).toSet())
-          .putStringSet(KEY_SEEN_BLOGS, seenBlogs.toList().takeLast(150).toSet())
-          .putStringSet(KEY_SEEN_HERMES_CRONS, seenCrons.toList().takeLast(150).toSet())
+          .putString(KEY_NOTIFIED_EVENTS_ORDER, JSONArray(trimmedEvents).toString())
+          .remove(KEY_NOTIFIED_EVENTS)
+          .putString(KEY_SEEN_BLOGS_ORDER, JSONArray(trimmedBlogs).toString())
+          .remove(KEY_SEEN_BLOGS)
+          .putString(KEY_SEEN_HERMES_CRONS_ORDER, JSONArray(trimmedCrons).toString())
+          .remove(KEY_SEEN_HERMES_CRONS)
           .putBoolean(KEY_MAIL_SEEDED, prefs.getBoolean(KEY_MAIL_SEEDED, false) || mailIds.isNotEmpty())
           .putBoolean(KEY_CAL_SEEDED, prefs.getBoolean(KEY_CAL_SEEDED, false) || endedEventKeys.isNotEmpty())
           .putBoolean(KEY_BLOG_SEEDED, prefs.getBoolean(KEY_BLOG_SEEDED, false) || blogIds.isNotEmpty())
@@ -261,7 +308,7 @@ object HomeBackgroundSync {
     postNotification(
         context = context,
         channelId = CHANNEL_HERMES,
-        notifId = notifTag.hashCode(),
+        notifId = 0x04000000 or (notifTag.hashCode() and 0x00FFFFFF),
         title = title,
         body = body,
         contentIntent = launch,
@@ -401,7 +448,12 @@ object HomeBackgroundSync {
               .setRequestedScopes(SCOPES)
               .setAccount(Account(email, "com.google"))
               .build()
-      val result = Tasks.await(Identity.getAuthorizationClient(context).authorize(request))
+      val result =
+          Tasks.await(
+              Identity.getAuthorizationClient(context).authorize(request),
+              5,
+              TimeUnit.SECONDS,
+          )
       if (result.hasResolution()) null else result.accessToken
     } catch (e: Exception) {
       Log.w(TAG, "Silent token fetch failed: ${e.message}")
@@ -436,9 +488,12 @@ object HomeBackgroundSync {
     val items = root.optJSONArray("items") ?: JSONArray()
 
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val notified =
-        prefs.getStringSet(KEY_NOTIFIED_EVENTS, emptySet())?.toMutableSet() ?: mutableSetOf()
-    val calSeeded = prefs.getBoolean(KEY_CAL_SEEDED, false)
+    val notified: LinkedHashSet<String>
+    val calSeeded: Boolean
+    synchronized(prefsLock) {
+      notified = loadOrderedIds(prefs, KEY_NOTIFIED_EVENTS_ORDER, KEY_NOTIFIED_EVENTS)
+      calSeeded = prefs.getBoolean(KEY_CAL_SEEDED, false)
+    }
 
     var earliestWake: Long? = null
     val widgetEvents = JSONArray()
@@ -499,7 +554,7 @@ object HomeBackgroundSync {
             postNotification(
                 context = context,
                 channelId = CHANNEL_EVENTS,
-                notifId = upcomingKey.hashCode(),
+                notifId = 0x01000000 or (upcomingKey.hashCode() and 0x00FFFFFF),
                 title = "Upcoming in $minsLeft min: $title",
                 body = "Starts at ${formatHHmm(evStartMs)}$locSuffix",
                 contentIntent = appLaunchIntent(context),
@@ -524,7 +579,7 @@ object HomeBackgroundSync {
               postNotification(
                   context = context,
                   channelId = CHANNEL_EVENTS,
-                  notifId = endedKey.hashCode(),
+                  notifId = 0x01000000 or (endedKey.hashCode() and 0x00FFFFFF),
                   title = "Event Ended: $title",
                   body = "Ended at ${formatHHmm(evEndMs)}",
                   contentIntent = appLaunchIntent(context),
@@ -540,11 +595,17 @@ object HomeBackgroundSync {
       }
     }
 
-    prefs
-        .edit()
-        .putStringSet(KEY_NOTIFIED_EVENTS, notified.toList().takeLast(120).toSet())
-        .putBoolean(KEY_CAL_SEEDED, true)
-        .apply()
+    synchronized(prefsLock) {
+      val merged = loadOrderedIds(prefs, KEY_NOTIFIED_EVENTS_ORDER, KEY_NOTIFIED_EVENTS)
+      merged.addAll(notified)
+      val trimmed = trimOrderedIds(merged, 120)
+      prefs
+          .edit()
+          .putString(KEY_NOTIFIED_EVENTS_ORDER, JSONArray(trimmed).toString())
+          .remove(KEY_NOTIFIED_EVENTS)
+          .putBoolean(KEY_CAL_SEEDED, true)
+          .commit()
+    }
 
     val todayLabel = SimpleDateFormat("EEE, MMM d", Locale.US).format(Date(nowMs)).uppercase(Locale.US)
     val calJson =
@@ -555,7 +616,7 @@ object HomeBackgroundSync {
           put("nextMeta", "${nextEventMeta ?: todayLabel} • ${widgetEvents.length()} TODAY")
           put("events", widgetEvents)
         }
-    RexonWidgets.saveCalendarJson(context, calJson.toString())
+    RexonWidgets.saveCalendarJson(context, calJson.toString(), updateWidgets = false)
 
     return earliestWake
   }
@@ -571,7 +632,7 @@ object HomeBackgroundSync {
     val seeded: Boolean
     val watermarkMs: Long
     synchronized(prefsLock) {
-      seen = loadOrderedSeenMailIds(prefs)
+      seen = loadOrderedIds(prefs, KEY_SEEN_MAIL_ORDER, KEY_SEEN_MAILS)
       seeded = prefs.getBoolean(KEY_MAIL_SEEDED, false)
       watermarkMs = prefs.getLong(KEY_MAIL_WATERMARK_MS, 0L)
     }
@@ -602,7 +663,7 @@ object HomeBackgroundSync {
         }
       }
       synchronized(prefsLock) {
-        val merged = loadOrderedSeenMailIds(prefs)
+        val merged = loadOrderedIds(prefs, KEY_SEEN_MAIL_ORDER, KEY_SEEN_MAILS)
         for (id in baseIds.asReversed()) {
           merged.add(id)
         }
@@ -711,7 +772,7 @@ object HomeBackgroundSync {
       postNotification(
           context = context,
           channelId = CHANNEL_MAIL,
-          notifId = ("mail_${alert.id}").hashCode(),
+          notifId = 0x02000000 or (("mail_${alert.id}").hashCode() and 0x00FFFFFF),
           title = alert.sender,
           body = alert.subject,
           contentIntent = openIntent,
@@ -721,7 +782,7 @@ object HomeBackgroundSync {
 
     // Merge and persist atomically without overwriting IDs added by concurrent configure/seed calls.
     synchronized(prefsLock) {
-      val merged = loadOrderedSeenMailIds(prefs)
+      val merged = loadOrderedIds(prefs, KEY_SEEN_MAIL_ORDER, KEY_SEEN_MAILS)
       for (id in fetchedIds.asReversed()) {
         merged.add(id)
       }
@@ -746,8 +807,12 @@ object HomeBackgroundSync {
     val data = root.optJSONArray("data") ?: return
 
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    val seen = prefs.getStringSet(KEY_SEEN_BLOGS, emptySet())?.toMutableSet() ?: mutableSetOf()
-    val seeded = prefs.getBoolean(KEY_BLOG_SEEDED, false)
+    val seen: LinkedHashSet<String>
+    val seeded: Boolean
+    synchronized(prefsLock) {
+      seen = loadOrderedIds(prefs, KEY_SEEN_BLOGS_ORDER, KEY_SEEN_BLOGS)
+      seeded = prefs.getBoolean(KEY_BLOG_SEEDED, false)
+    }
 
     val allKeys = mutableListOf<String>()
     val newPosts = mutableListOf<Triple<String, String, String>>() // (key, title, meta)
@@ -774,7 +839,7 @@ object HomeBackgroundSync {
         postNotification(
             context = context,
             channelId = CHANNEL_BLOGS,
-            notifId = ("blog_$key").hashCode(),
+            notifId = 0x03000000 or (("blog_$key").hashCode() and 0x00FFFFFF),
             title = "New Blog Published",
             body = "$title ($meta)",
             contentIntent = appLaunchIntent(context),
@@ -782,12 +847,19 @@ object HomeBackgroundSync {
       }
     }
 
-    seen.addAll(allKeys)
-    prefs
-        .edit()
-        .putStringSet(KEY_SEEN_BLOGS, seen.toList().takeLast(150).toSet())
-        .putBoolean(KEY_BLOG_SEEDED, true)
-        .apply()
+    synchronized(prefsLock) {
+      val merged = loadOrderedIds(prefs, KEY_SEEN_BLOGS_ORDER, KEY_SEEN_BLOGS)
+      for (key in allKeys.asReversed()) {
+        merged.add(key)
+      }
+      val trimmed = trimOrderedIds(merged, 150)
+      prefs
+          .edit()
+          .putString(KEY_SEEN_BLOGS_ORDER, JSONArray(trimmed).toString())
+          .remove(KEY_SEEN_BLOGS)
+          .putBoolean(KEY_BLOG_SEEDED, true)
+          .commit()
+    }
   }
 
   private fun syncHermesCronMessages(context: Context) {
@@ -798,82 +870,100 @@ object HomeBackgroundSync {
     if (baseUrl.isEmpty() || apiKey.isEmpty()) return
 
     // 1. Poll completed cron sessions
-    val sessionsBody = httpGetJson("$baseUrl/api/sessions?source=cron&limit=15", apiKey)
-    if (sessionsBody != null) {
-      val root = JSONObject(sessionsBody)
-      val data = root.optJSONArray("data") ?: JSONArray()
-      val seen =
-          prefs.getStringSet(KEY_SEEN_HERMES_CRONS, emptySet())?.toMutableSet() ?: mutableSetOf()
-      val seeded = prefs.getBoolean(KEY_HERMES_CRON_SEEDED, false)
-      val allIds = mutableListOf<String>()
+    try {
+      val sessionsBody = httpGetJson("$baseUrl/api/sessions?source=cron&limit=15", apiKey)
+      if (sessionsBody != null) {
+        val root = JSONObject(sessionsBody)
+        val data = root.optJSONArray("data") ?: JSONArray()
+        val seen: LinkedHashSet<String>
+        val seeded: Boolean
+        synchronized(prefsLock) {
+          seen = loadOrderedIds(prefs, KEY_SEEN_HERMES_CRONS_ORDER, KEY_SEEN_HERMES_CRONS)
+          seeded = prefs.getBoolean(KEY_HERMES_CRON_SEEDED, false)
+        }
+        val allIds = mutableListOf<String>()
 
-      for (i in 0 until data.length()) {
-        val obj = data.optJSONObject(i) ?: continue
-        val id = obj.optString("id", "").trim()
-        if (id.isEmpty()) continue
-        allIds.add(id)
-        if (obj.isNull("ended_at")) continue
+        for (i in 0 until data.length()) {
+          val obj = data.optJSONObject(i) ?: continue
+          val id = obj.optString("id", "").trim()
+          if (id.isEmpty()) continue
+          allIds.add(id)
+          if (obj.isNull("ended_at")) continue
 
-        if (seeded && !seen.contains(id)) {
-          val title = obj.optString("title", "Cron Run").trim().ifEmpty { "Cron Run" }
-          val preview = obj.optString("preview", "").trim()
-          val msgText = fetchHermesLastReply(baseUrl, apiKey, id) ?: preview.ifEmpty { "Completed" }
-          val clipped = if (msgText.length > 260) "${msgText.take(257)}..." else msgText
-          postHermesNotification(
-              context = context,
-              sessionId = id,
-              title = "Hermes Cron: $title",
-              body = clipped,
-              notifTag = "hermes_cron_$id",
-          )
+          if (seeded && !seen.contains(id)) {
+            val title = obj.optString("title", "Cron Run").trim().ifEmpty { "Cron Run" }
+            val preview = obj.optString("preview", "").trim()
+            val msgText = fetchHermesLastReply(baseUrl, apiKey, id) ?: preview.ifEmpty { "Completed" }
+            val clipped = if (msgText.length > 260) "${msgText.take(257)}..." else msgText
+            postHermesNotification(
+                context = context,
+                sessionId = id,
+                title = "Hermes Cron: $title",
+                body = clipped,
+                notifTag = "hermes_cron_$id",
+            )
+          }
+        }
+
+        synchronized(prefsLock) {
+          val merged = loadOrderedIds(prefs, KEY_SEEN_HERMES_CRONS_ORDER, KEY_SEEN_HERMES_CRONS)
+          for (id in allIds.asReversed()) {
+            merged.add(id)
+          }
+          val trimmed = trimOrderedIds(merged, 150)
+          prefs
+              .edit()
+              .putString(KEY_SEEN_HERMES_CRONS_ORDER, JSONArray(trimmed).toString())
+              .remove(KEY_SEEN_HERMES_CRONS)
+              .putBoolean(KEY_HERMES_CRON_SEEDED, true)
+              .commit()
         }
       }
-
-      seen.addAll(allIds)
-      prefs
-          .edit()
-          .putStringSet(KEY_SEEN_HERMES_CRONS, seen.toList().takeLast(150).toSet())
-          .putBoolean(KEY_HERMES_CRON_SEEDED, true)
-          .apply()
+    } catch (e: Exception) {
+      Log.w(TAG, "Hermes sessions sync error: ${e.message}")
     }
 
     // 2. Also surface failed scheduled jobs whose last_run_at just updated
-    val jobsBody = httpGetJson("$baseUrl/api/jobs", apiKey)
-    if (jobsBody != null) {
-      val root = JSONObject(jobsBody)
-      val jobs = root.optJSONArray("jobs") ?: JSONArray()
-      val prevRaw = prefs.getString(KEY_HERMES_JOB_RUNS, null)
-      val prevMap =
-          try {
-            if (!prevRaw.isNullOrEmpty()) JSONObject(prevRaw) else JSONObject()
-          } catch (_: Exception) {
-            JSONObject()
+    try {
+      val jobsBody = httpGetJson("$baseUrl/api/jobs", apiKey)
+      if (jobsBody != null) {
+        val root = JSONObject(jobsBody)
+        val jobs = root.optJSONArray("jobs") ?: JSONArray()
+        val prevRaw = prefs.getString(KEY_HERMES_JOB_RUNS, null)
+        val prevMap =
+            try {
+              if (!prevRaw.isNullOrEmpty()) JSONObject(prevRaw) else JSONObject()
+            } catch (_: Exception) {
+              JSONObject()
+            }
+        val hasBaseline = prevMap.length() > 0
+        val nextMap = JSONObject()
+
+        for (i in 0 until jobs.length()) {
+          val job = jobs.optJSONObject(i) ?: continue
+          val jobId = job.optString("id", "").trim()
+          val lastRun = job.optString("last_run_at", "").trim()
+          if (jobId.isEmpty() || lastRun.isEmpty()) continue
+          nextMap.put(jobId, lastRun)
+
+          val prevRun = prevMap.optString(jobId, "")
+          val lastStatus = job.optString("last_status", "")
+          if (hasBaseline && prevRun.isNotEmpty() && prevRun != lastRun && lastStatus == "error") {
+            val name = job.optString("name", "Cron Job").trim()
+            val err = job.optString("last_error", "Scheduled job failed").trim()
+            postHermesNotification(
+                context = context,
+                sessionId = "",
+                title = "Hermes Cron Failed: $name",
+                body = err.ifEmpty { "Scheduled run returned an error" },
+                notifTag = "hermes_job_err_${jobId}_$lastRun",
+            )
           }
-      val hasBaseline = prevMap.length() > 0
-      val nextMap = JSONObject()
-
-      for (i in 0 until jobs.length()) {
-        val job = jobs.optJSONObject(i) ?: continue
-        val jobId = job.optString("id", "").trim()
-        val lastRun = job.optString("last_run_at", "").trim()
-        if (jobId.isEmpty() || lastRun.isEmpty()) continue
-        nextMap.put(jobId, lastRun)
-
-        val prevRun = prevMap.optString(jobId, "")
-        val lastStatus = job.optString("last_status", "")
-        if (hasBaseline && prevRun.isNotEmpty() && prevRun != lastRun && lastStatus == "error") {
-          val name = job.optString("name", "Cron Job").trim()
-          val err = job.optString("last_error", "Scheduled job failed").trim()
-          postHermesNotification(
-              context = context,
-              sessionId = "",
-              title = "Hermes Cron Failed: $name",
-              body = err.ifEmpty { "Scheduled run returned an error" },
-              notifTag = "hermes_job_err_${jobId}_$lastRun",
-          )
         }
+        prefs.edit().putString(KEY_HERMES_JOB_RUNS, nextMap.toString()).apply()
       }
-      prefs.edit().putString(KEY_HERMES_JOB_RUNS, nextMap.toString()).apply()
+    } catch (e: Exception) {
+      Log.w(TAG, "Hermes jobs sync error: ${e.message}")
     }
   }
 
@@ -898,20 +988,30 @@ object HomeBackgroundSync {
   }
 
   private fun httpGetJson(urlString: String, token: String?): String? {
-    val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-      requestMethod = "GET"
-      connectTimeout = 8000
-      readTimeout = 8000
-      if (!token.isNullOrEmpty()) {
-        setRequestProperty("Authorization", "Bearer $token")
-      }
-    }
+    val conn =
+        try {
+          (URL(urlString).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 8000
+            readTimeout = 8000
+            if (!token.isNullOrEmpty()) {
+              setRequestProperty("Authorization", "Bearer $token")
+            }
+          }
+        } catch (_: IOException) {
+          return null
+        }
     return try {
       if (conn.responseCode in 200..299) {
         BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
       } else {
+        try {
+          conn.errorStream?.use { it.readBytes() }
+        } catch (_: Exception) {}
         null
       }
+    } catch (_: IOException) {
+      null
     } finally {
       conn.disconnect()
     }
@@ -1022,9 +1122,13 @@ object HomeBackgroundSync {
   }
 
   private fun appLaunchIntent(context: Context): Intent? {
-    return context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    }
+    val base = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
+    return attachInternalToken(
+        context,
+        base.apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        },
+    )
   }
 
   private fun scheduleAlarm(context: Context, requestCode: Int, triggerAtMs: Long) {

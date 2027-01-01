@@ -39,6 +39,8 @@ class GmailApiClient {
               ),
             );
 
+  void close() => _dio.close();
+
   String _extractError(Object error) {
     if (error is DioException) {
       final data = error.response?.data;
@@ -186,10 +188,20 @@ class GmailApiClient {
           fetchedB64[att.attachmentId] = b64Url;
         }
         if (att.contentId != null && att.contentId!.isNotEmpty) {
-          final stdB64 = base64.encode(decodeBase64UrlBytes(b64Url));
-          final uri = 'data:${att.mimeType};base64,$stdB64';
-          cidMap[att.contentId!] = uri;
-          cidMap[att.contentId!.toLowerCase()] = uri;
+          final mime = att.mimeType.trim().toLowerCase();
+          const allowedMimes = {
+            'image/png',
+            'image/jpeg',
+            'image/jpg',
+            'image/gif',
+            'image/webp',
+          };
+          if (allowedMimes.contains(mime)) {
+            final stdB64 = base64.encode(decodeBase64UrlBytes(b64Url));
+            final uri = 'data:$mime;base64,$stdB64';
+            cidMap[att.contentId!] = uri;
+            cidMap[att.contentId!.toLowerCase()] = uri;
+          }
         }
       } catch (_) {}
     }));

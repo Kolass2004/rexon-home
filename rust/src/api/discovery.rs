@@ -3,9 +3,11 @@
 // ─────────────────────────────────────────────────────────────
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 use flutter_rust_bridge::frb;
 use tokio::net::TcpStream;
+use tokio::sync::Semaphore;
 use tokio::time::timeout;
 use crate::frb_generated::StreamSink;
 use crate::api::TOKIO_RT;
@@ -36,24 +38,26 @@ pub fn scan_network(
 ) {
     let timeout_duration = Duration::from_millis(if timeout_ms == 0 { 1500 } else { timeout_ms });
 
-    let octets: Vec<&str> = base_ip.split('.').collect();
-    if octets.len() != 4 {
-        return;
-    }
-    let prefix = format!("{}.{}.{}", octets[0], octets[1], octets[2]);
+    let parsed_base: Ipv4Addr = match base_ip.trim().parse() {
+        Ok(ip) => ip,
+        Err(_) => return,
+    };
+    let octets = parsed_base.octets();
 
     TOKIO_RT.spawn(async move {
+        let limiter = Arc::new(Semaphore::new(64));
         let mut handles = Vec::new();
         for i in 1u8..=254 {
-            let ip_str = format!("{}.{}", prefix, i);
-            let addr: SocketAddr = SocketAddr::new(
-                IpAddr::V4(ip_str.parse::<Ipv4Addr>().unwrap()),
-                22,
-            );
+            let ip = Ipv4Addr::new(octets[0], octets[1], octets[2], i);
+            let addr = SocketAddr::new(IpAddr::V4(ip), 22);
             let dur = timeout_duration;
             let sink_clone = sink.clone();
+            let permit_sem = limiter.clone();
 
             let handle = TOKIO_RT.spawn(async move {
+                let Ok(_permit) = permit_sem.acquire_owned().await else {
+                    return;
+                };
                 let start = std::time::Instant::now();
                 if let Ok(Ok(_stream)) = timeout(dur, TcpStream::connect(addr)).await {
                     let elapsed = start.elapsed().as_millis() as u64;

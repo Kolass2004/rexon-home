@@ -108,6 +108,7 @@ class DriveNotifier extends StateNotifier<DriveState> {
   final Ref _ref;
   final DriveApiClient _client;
   Timer? _searchDebounce;
+  int _refreshGen = 0;
 
   DriveNotifier(this._ref, {DriveApiClient? client})
       : _client = client ?? DriveApiClient(),
@@ -152,13 +153,15 @@ class DriveNotifier extends StateNotifier<DriveState> {
   Future<void> refresh({bool promptIfUnauthorized = false}) async {
     final auth = _ref.read(googleAuthProvider);
     if (!auth.isSignedIn) {
-      state = state.copyWith(isLoading: false, files: const []);
+      if (mounted) state = state.copyWith(isLoading: false, files: const []);
       return;
     }
 
+    final gen = ++_refreshGen;
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       final headers = await _headers(promptIfUnauthorized: promptIfUnauthorized);
+      if (!mounted || gen != _refreshGen) return;
       if (headers == null) {
         state = state.copyWith(isLoading: false);
         return;
@@ -174,6 +177,7 @@ class DriveNotifier extends StateNotifier<DriveState> {
           searchQuery: state.searchQuery,
         ),
       ]);
+      if (!mounted || gen != _refreshGen) return;
 
       final quota = results[0] as DriveQuotaInfo;
       final listing = results[1] as DriveListResult;
@@ -186,6 +190,7 @@ class DriveNotifier extends StateNotifier<DriveState> {
         clearError: true,
       );
     } catch (e) {
+      if (!mounted || gen != _refreshGen) return;
       state = state.copyWith(
         isLoading: false,
         error: e.toString(),
@@ -658,6 +663,7 @@ class DriveNotifier extends StateNotifier<DriveState> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _client.close();
     super.dispose();
   }
 }

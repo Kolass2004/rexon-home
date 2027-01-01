@@ -10,11 +10,21 @@ class WidgetRouteRequest {
   final String route;
   final String sessionId;
   final bool newChat;
+  final String mailId;
+  final String mailThreadId;
+  final String mailFrom;
+  final String mailSubject;
+  final String mailSnippet;
 
   const WidgetRouteRequest({
     required this.route,
     this.sessionId = '',
     this.newChat = false,
+    this.mailId = '',
+    this.mailThreadId = '',
+    this.mailFrom = '',
+    this.mailSubject = '',
+    this.mailSnippet = '',
   });
 
   factory WidgetRouteRequest.fromDynamic(dynamic raw) {
@@ -23,6 +33,11 @@ class WidgetRouteRequest {
         route: (raw['route'] as String?) ?? '',
         sessionId: (raw['sessionId'] as String?) ?? '',
         newChat: raw['newChat'] == true,
+        mailId: (raw['mailId'] as String?) ?? '',
+        mailThreadId: (raw['mailThreadId'] as String?) ?? '',
+        mailFrom: (raw['mailFrom'] as String?) ?? '',
+        mailSubject: (raw['mailSubject'] as String?) ?? '',
+        mailSnippet: (raw['mailSnippet'] as String?) ?? '',
       );
     }
     return const WidgetRouteRequest(route: '');

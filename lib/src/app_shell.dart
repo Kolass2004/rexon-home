@@ -11,6 +11,10 @@ import 'package:rexon_home/src/features/blogs/screens/blogs_screen.dart';
 import 'package:rexon_home/src/features/cloud/providers/cloud_provider.dart';
 import 'package:rexon_home/src/features/cloud/screens/cloud_screen.dart';
 import 'package:rexon_home/src/features/cloud/widgets/upload_dialog.dart';
+import 'package:rexon_home/src/features/email/models/email_models.dart';
+import 'package:rexon_home/src/features/email/providers/email_provider.dart';
+import 'package:rexon_home/src/features/email/screens/email_detail_screen.dart';
+import 'package:rexon_home/src/features/email/screens/email_inbox_screen.dart';
 import 'package:rexon_home/src/features/files/screens/files_hub_screen.dart';
 import 'package:rexon_home/src/features/hermes/providers/hermes_provider.dart';
 import 'package:rexon_home/src/features/hermes/screens/hermes_chat_screen.dart';
@@ -123,6 +127,41 @@ class _AppShellState extends ConsumerState<AppShell>
             MaterialPageRoute(builder: (_) => const HermesChatScreen()),
           ));
         }
+      case 'email_detail':
+        _selectTab(0);
+        nav.popUntil((r) => r.isFirst);
+        final msgId = req.mailId.trim();
+        final threadId =
+            req.mailThreadId.trim().isNotEmpty ? req.mailThreadId.trim() : msgId;
+        if (msgId.isEmpty && threadId.isEmpty) {
+          unawaited(nav.push(
+            MaterialPageRoute(builder: (_) => const EmailInboxScreen()),
+          ));
+          break;
+        }
+        final existing = ref
+            .read(emailProvider)
+            .messages
+            .where((m) =>
+                (msgId.isNotEmpty && m.id == msgId) ||
+                (threadId.isNotEmpty && m.threadId == threadId))
+            .firstOrNull;
+        final initialMsg = existing ??
+            EmailMessage(
+              id: msgId.isNotEmpty ? msgId : threadId,
+              threadId: threadId,
+              subject: req.mailSubject.trim().isNotEmpty
+                  ? req.mailSubject.trim()
+                  : '(No subject)',
+              from: req.mailFrom.trim(),
+              snippet: req.mailSnippet.trim(),
+              labelIds: const ['INBOX', 'UNREAD'],
+            );
+        unawaited(nav.push(
+          MaterialPageRoute(
+            builder: (_) => EmailDetailScreen(initialMessage: initialMsg),
+          ),
+        ));
       case 'home':
         nav.popUntil((r) => r.isFirst);
         _selectTab(0);
@@ -285,6 +324,8 @@ class _AppShellState extends ConsumerState<AppShell>
           _KeepAlivePage(
             child: HomeScreen(
               onOpenSettings: () => _selectTab(4),
+              onOpenBlogs: () => _selectTab(1),
+              onOpenStatus: () => _selectTab(2),
             ),
           ),
           const _KeepAlivePage(child: BlogsScreen()),

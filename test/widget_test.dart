@@ -7,6 +7,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rexon_home/main.dart';
 import 'package:rexon_home/src/core/services/firebase_sync_service.dart';
+import 'package:rexon_home/src/core/services/home_widget_bridge.dart';
 import 'package:rexon_home/src/core/services/image_cache_service.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/core/utils/formatters.dart';
@@ -978,5 +979,21 @@ See <https://www.rfc-editor.org/rfc/rfc950.html> and (check https://en.wikipedia
     final code7 = TotpEngine.generateCode(acct7, at: DateTime.utc(2026, 1, 1, 0, 0, 30));
     expect(code7.length, 7);
     expect(TotpEngine.formatCode('1234567'), '123 4567');
+
+    // 7. Notification route request parsing for direct in-app EmailDetailScreen navigation.
+    final emailRoute = WidgetRouteRequest.fromDynamic({
+      'route': 'email_detail',
+      'mailId': 'msg_123',
+      'mailThreadId': 'thr_456',
+      'mailFrom': 'Alice <alice@example.com>',
+      'mailSubject': 'Deployment Ready',
+      'mailSnippet': 'Build succeeded on main',
+    });
+    expect(emailRoute.route, 'email_detail');
+    expect(emailRoute.mailId, 'msg_123');
+    expect(emailRoute.mailThreadId, 'thr_456');
+    expect(emailRoute.mailFrom, 'Alice <alice@example.com>');
+    expect(emailRoute.mailSubject, 'Deployment Ready');
+    expect(emailRoute.mailSnippet, 'Build succeeded on main');
   });
 }

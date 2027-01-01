@@ -414,7 +414,7 @@ object HomeBackgroundSync {
           }
 
           try {
-            syncGmailMessages(context, token, email, nowMs)
+            syncGmailMessages(context, token, nowMs)
           } catch (e: Exception) {
             Log.w(TAG, "Gmail sync error: ${e.message}")
           }
@@ -624,7 +624,6 @@ object HomeBackgroundSync {
   private fun syncGmailMessages(
       context: Context,
       token: String,
-      accountEmail: String,
       nowMs: Long,
   ) {
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -702,7 +701,9 @@ object HomeBackgroundSync {
         val id: String,
         val threadId: String,
         val sender: String,
+        val fromRaw: String,
         val subject: String,
+        val snippet: String,
         val internalMs: Long,
     )
     val newAlerts = mutableListOf<NewMailAlert>()
@@ -754,20 +755,41 @@ object HomeBackgroundSync {
           if (fromRaw.contains("<")) fromRaw.substringBefore("<").replace("\"", "").trim()
           else fromRaw.trim()
       val cleanSender = if (sender.isEmpty()) "New Email" else decodeHtmlEntities(sender)
+      val cleanFromRaw = decodeHtmlEntities(fromRaw.trim())
       val cleanSubject = decodeHtmlEntities(subject)
-      newAlerts.add(NewMailAlert(id, threadId, cleanSender, cleanSubject, internalMs))
+      val cleanSnippet = decodeHtmlEntities(data.optString("snippet", "").trim())
+      newAlerts.add(
+          NewMailAlert(
+              id = id,
+              threadId = threadId,
+              sender = cleanSender,
+              fromRaw = cleanFromRaw,
+              subject = cleanSubject,
+              snippet = cleanSnippet,
+              internalMs = internalMs,
+          ),
+      )
     }
 
     // Notify newest genuine arrivals (ordered oldest -> newest so latest lands on top).
     val toNotify = newAlerts.sortedBy { it.internalMs }.takeLast(6)
     for (alert in toNotify) {
-      val gmailUrl =
-          "https://mail.google.com/mail/?authuser=${URLEncoder.encode(accountEmail, "UTF-8")}#inbox/${alert.threadId}"
       val openIntent =
-          Intent(Intent.ACTION_VIEW, Uri.parse(gmailUrl)).apply {
-            setPackage("com.google.android.gm")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-          }
+          attachInternalToken(
+              context,
+              Intent(context, MainActivity::class.java).apply {
+                flags =
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra("open_route", "email_detail")
+                putExtra("mail_id", alert.id)
+                putExtra("mail_thread_id", alert.threadId)
+                putExtra("mail_from", alert.fromRaw)
+                putExtra("mail_subject", alert.subject)
+                putExtra("mail_snippet", alert.snippet)
+              },
+          )
 
       postNotification(
           context = context,

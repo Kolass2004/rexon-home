@@ -6,6 +6,9 @@ import 'package:rexon_home/src/core/providers/settings_provider.dart';
 import 'package:rexon_home/src/core/theme/app_theme.dart';
 import 'package:rexon_home/src/features/authenticator/providers/totp_provider.dart';
 import 'package:rexon_home/src/features/authenticator/screens/totp_home_screen.dart';
+import 'package:rexon_home/src/features/blogs/models/blog_models.dart';
+import 'package:rexon_home/src/features/blogs/providers/blogs_provider.dart';
+import 'package:rexon_home/src/features/blogs/screens/blog_reader_screen.dart';
 import 'package:rexon_home/src/features/email/models/email_models.dart';
 import 'package:rexon_home/src/features/email/screens/email_detail_screen.dart';
 import 'package:rexon_home/src/features/email/screens/email_inbox_screen.dart';
@@ -19,13 +22,18 @@ import 'package:rexon_home/src/features/home/providers/home_provider.dart';
 import 'package:rexon_home/src/features/home/screens/calendar_screen.dart';
 import 'package:rexon_home/src/features/home/screens/weather_forecast_screen.dart';
 import 'package:rexon_home/src/features/home/widgets/calendar_event_widgets.dart';
+import 'package:rexon_home/src/features/status/providers/status_provider.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   final VoidCallback onOpenSettings;
+  final VoidCallback? onOpenBlogs;
+  final VoidCallback? onOpenStatus;
 
   const HomeScreen({
     super.key,
     required this.onOpenSettings,
+    this.onOpenBlogs,
+    this.onOpenStatus,
   });
 
   @override
@@ -146,9 +154,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     final home = ref.watch(homeProvider);
     final googleAuth = ref.watch(googleAuthProvider);
-    final themeMode = ref.watch(settingsProvider.select((s) => s.themeMode));
     final totpCount =
         ref.watch(totpProvider.select((s) => s.encryptedCount));
+    final statusSummary = ref.watch(
+      statusProvider.select((s) => (
+            available: s.data?.availableCount,
+            total: s.data?.serviceCount,
+            cpu: s.data?.system?.cpuPercent,
+            ram: s.data?.system?.ram?.percent,
+            hasError: s.error != null,
+          )),
+    );
+    final latestPost = ref.watch(
+      blogsProvider.select((b) => b.posts.firstOrNull),
+    );
+    final nextPost = ref.watch(
+      blogsProvider.select((b) => b.posts.length > 1 ? b.posts[1] : null),
+    );
     final rx = context.rx;
     final isDark = context.isDark;
     final now = DateTime.now();
@@ -342,106 +364,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           _changeCityDialog(context, ref, home.city),
                     ),
 
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
 
-                    _DayKpiStrip(
+                    _BriefBentoGrid(
                       isSignedIn: hasGoogle,
-                      eventCount: home.events.length,
+                      events: home.events,
                       ongoingCount: ongoingCount,
                       upcomingCount: upcomingCount,
-                      mailCount: home.mails.length,
+                      mails: home.mails,
                       unreadCount: unreadCount,
+                      serverAvailable: statusSummary.available,
+                      serverTotal: statusSummary.total,
+                      serverCpuPercent: statusSummary.cpu,
+                      serverRamPercent: statusSummary.ram,
+                      serverHasError: statusSummary.hasError,
+                      latestPost: latestPost,
                       onTapSchedule: () => _openCalendar(context),
                       onTapInbox: () => _openEmail(context),
+                      onTapServer: widget.onOpenStatus,
+                      onTapLatestPost: latestPost != null
+                          ? () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => BlogReaderScreen(
+                                    post: latestPost,
+                                    nextPost: nextPost,
+                                  ),
+                                ),
+                              )
+                          : widget.onOpenBlogs,
                     ),
 
                     const SizedBox(height: 12),
 
-                    // Rexon Authenticator One UI Card
-                    OneUiCard(
+                    _AuthenticatorVaultCard(
+                      accountCount: totpCount,
                       onTap: () => TotpHomeScreen.authenticateAndOpen(context),
-                      padding: const EdgeInsets.fromLTRB(16, 15, 14, 15),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: rx.accentSoft,
-                              borderRadius: BorderRadius.circular(14),
-                            ),
-                            child: Icon(
-                              Icons.verified_user_rounded,
-                              size: 21,
-                              color: rx.accent,
-                            ),
-                          ),
-                          const SizedBox(width: 13),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Rexon Authenticator',
-                                  style: AppTheme.headerStyle(
-                                    fontSize: 15.5,
-                                    color: rx.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  totpCount > 0
-                                      ? '$totpCount account${totpCount == 1 ? '' : 's'} · Tap to unlock'
-                                      : '2FA TOTP vault · Tap to unlock',
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: rx.textMuted,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: rx.card,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.lock_outline_rounded,
-                                  size: 13.5,
-                                  color: rx.textSecondary,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'Locked',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: rx.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            size: 20,
-                            color: rx.textMuted,
-                          ),
-                        ],
-                      ),
                     ),
 
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 22),
 
                     _SectionHeader(
                       icon: Icons.calendar_today_rounded,
@@ -455,7 +415,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     const SizedBox(height: 10),
                     _buildCalendarCard(context, ref, home, googleAuth, now),
 
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 22),
 
                     _SectionHeader(
                       icon: Icons.mail_outline_rounded,
@@ -469,17 +429,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     const SizedBox(height: 10),
                     _buildMailsCard(context, ref, home, googleAuth),
 
-                    // Subtle footer hint with theme indicator
-                    const SizedBox(height: 20),
-                    Center(
-                      child: Text(
-                        'Theme: ${themeMode.name[0].toUpperCase()}${themeMode.name.substring(1)} • Pull down to refresh',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: rx.textMuted,
-                        ),
-                      ),
-                    ),
+                    const SizedBox(height: 12),
                   ]),
                 ),
               ),
@@ -880,25 +830,41 @@ class _WeatherGlassStat extends StatelessWidget {
   }
 }
 
-class _DayKpiStrip extends StatelessWidget {
+class _BriefBentoGrid extends StatelessWidget {
   final bool isSignedIn;
-  final int eventCount;
+  final List<CalendarEventItem> events;
   final int ongoingCount;
   final int upcomingCount;
-  final int mailCount;
+  final List<GmailMessageItem> mails;
   final int unreadCount;
+  final int? serverAvailable;
+  final int? serverTotal;
+  final double? serverCpuPercent;
+  final double? serverRamPercent;
+  final bool serverHasError;
+  final BlogPostItem? latestPost;
   final VoidCallback? onTapSchedule;
   final VoidCallback? onTapInbox;
+  final VoidCallback? onTapServer;
+  final VoidCallback? onTapLatestPost;
 
-  const _DayKpiStrip({
+  const _BriefBentoGrid({
     required this.isSignedIn,
-    required this.eventCount,
+    required this.events,
     required this.ongoingCount,
     required this.upcomingCount,
-    required this.mailCount,
+    required this.mails,
     required this.unreadCount,
+    this.serverAvailable,
+    this.serverTotal,
+    this.serverCpuPercent,
+    this.serverRamPercent,
+    this.serverHasError = false,
+    this.latestPost,
     this.onTapSchedule,
     this.onTapInbox,
+    this.onTapServer,
+    this.onTapLatestPost,
   });
 
   @override
@@ -910,15 +876,18 @@ class _DayKpiStrip extends StatelessWidget {
       eventStatus = 'Not linked';
       eventColor = rx.textSecondary;
     } else if (ongoingCount > 0) {
-      eventStatus = '$ongoingCount live now';
+      eventStatus = '$ongoingCount live';
       eventColor = rx.success;
     } else if (upcomingCount > 0) {
-      eventStatus = '$upcomingCount upcoming';
+      eventStatus = '$upcomingCount next';
       eventColor = rx.warning;
     } else {
-      eventStatus = eventCount > 0 ? 'Completed' : 'Clear day';
-      eventColor = rx.textSecondary;
+      eventStatus = events.isNotEmpty ? 'Done' : 'Clear';
+      eventColor = events.isNotEmpty ? rx.accent : rx.textSecondary;
     }
+    final eventDetail = !isSignedIn
+        ? 'Connect Google'
+        : (events.isNotEmpty ? events.first.title : 'Nothing scheduled');
 
     final String mailStatus;
     final Color mailColor;
@@ -926,114 +895,334 @@ class _DayKpiStrip extends StatelessWidget {
       mailStatus = 'Not linked';
       mailColor = rx.textSecondary;
     } else if (unreadCount > 0) {
-      mailStatus = '$unreadCount unread';
+      mailStatus = '$unreadCount new';
       mailColor = rx.accent;
     } else {
-      mailStatus = mailCount > 0 ? 'All read' : 'No mail';
-      mailColor = rx.textSecondary;
+      mailStatus = mails.isNotEmpty ? 'Caught up' : 'Empty';
+      mailColor = mails.isNotEmpty ? rx.success : rx.textSecondary;
     }
+    final mailDetail = !isSignedIn
+        ? 'Connect Google'
+        : (mails.isNotEmpty
+            ? 'From ${_senderDisplayName(mails.first.from)}'
+            : 'Inbox is clear');
 
-    return Row(
+    final totalSvcs = serverTotal ?? 0;
+    final availSvcs = serverAvailable ?? 0;
+    final serverUp = !serverHasError && totalSvcs > 0 && availSvcs == totalSvcs;
+    final Color serverColor = serverHasError
+        ? rx.danger
+        : (totalSvcs == 0
+            ? rx.textMuted
+            : (serverUp ? rx.success : rx.warning));
+    final String serverValue = serverHasError
+        ? 'Offline'
+        : (totalSvcs > 0 ? '$availSvcs/$totalSvcs' : '--');
+    final String serverBadge = serverHasError
+        ? 'Down'
+        : (totalSvcs == 0
+            ? 'Checking'
+            : (serverUp ? 'Online' : 'Degraded'));
+    final String serverDetail = serverHasError
+        ? 'Tap for diagnostics'
+        : (serverCpuPercent != null
+            ? 'CPU ${serverCpuPercent!.round()}% · RAM ${(serverRamPercent ?? 0).round()}%'
+            : 'Live telemetry');
+
+    final post = latestPost;
+    final rawTime =
+        post?.readTime.replaceAll(RegExp(r'\s*read', caseSensitive: false), '').trim().toLowerCase() ??
+            '';
+    final postTime = rawTime.isNotEmpty ? rawTime : 'New';
+    final postLabel = post != null
+        ? formatBlogBadgeLabel(post.tags.firstOrNull ?? post.category)
+        : 'Blogs';
+
+    return Column(
       children: [
-        Expanded(
-          child: _KpiTile(
-            icon: Icons.event_note_rounded,
-            label: 'Schedule',
-            value: isSignedIn ? '$eventCount' : '--',
-            status: eventStatus,
-            statusColor: eventColor,
-            onTap: onTapSchedule,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: _BentoTile(
+                icon: Icons.calendar_month_rounded,
+                iconTint: rx.accent,
+                label: 'Schedule',
+                value: isSignedIn ? '${events.length}' : '--',
+                status: eventStatus,
+                statusColor: eventColor,
+                detail: eventDetail,
+                onTap: onTapSchedule,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _BentoTile(
+                icon: Icons.mark_email_read_rounded,
+                iconTint: rx.info,
+                label: 'Inbox today',
+                value: isSignedIn ? '${mails.length}' : '--',
+                status: mailStatus,
+                statusColor: mailColor,
+                detail: mailDetail,
+                onTap: onTapInbox,
+              ),
+            ),
+          ],
         ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _KpiTile(
-            icon: Icons.inbox_rounded,
-            label: 'Inbox today',
-            value: isSignedIn ? '$mailCount' : '--',
-            status: mailStatus,
-            statusColor: mailColor,
-            onTap: onTapInbox,
-          ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _BentoTile(
+                icon: Icons.monitor_heart_rounded,
+                iconTint: serverColor,
+                label: 'Server care',
+                value: serverValue,
+                status: serverBadge,
+                statusColor: serverColor,
+                detail: serverDetail,
+                onTap: onTapServer,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _BentoTile(
+                icon: Icons.auto_stories_rounded,
+                iconTint: rx.accent,
+                label: 'Latest read',
+                value: postLabel,
+                compactValue: true,
+                status: postTime,
+                statusColor: rx.accent,
+                detail: post?.title ?? 'Explore RexonSpace notes',
+                onTap: onTapLatestPost,
+              ),
+            ),
+          ],
         ),
       ],
     );
   }
 }
 
-class _KpiTile extends StatelessWidget {
+class _BentoTile extends StatelessWidget {
   final IconData icon;
+  final Color iconTint;
   final String label;
   final String value;
+  final bool compactValue;
   final String status;
   final Color statusColor;
+  final String detail;
   final VoidCallback? onTap;
 
-  const _KpiTile({
+  const _BentoTile({
     required this.icon,
+    required this.iconTint,
     required this.label,
     required this.value,
+    this.compactValue = false,
     required this.status,
     required this.statusColor,
+    required this.detail,
     this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final rx = context.rx;
+    final isDark = context.isDark;
     return OneUiCard(
-      radius: 22,
+      radius: 24,
       onTap: onTap,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      padding: const EdgeInsets.fromLTRB(15, 14, 15, 14),
+      border: BorderSide(
+        color: isDark ? rx.border : rx.border.withValues(alpha: 0.7),
+        width: 0.7,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(icon, size: 15, color: rx.accent),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: rx.textSecondary,
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: iconTint.withValues(alpha: 0.13),
+                  borderRadius: BorderRadius.circular(11),
                 ),
+                child: Icon(icon, size: 16, color: iconTint),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: rx.textSecondary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Icon(
+                Icons.north_east_rounded,
+                size: 14,
+                color: rx.textMuted.withValues(alpha: 0.75),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 11),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Text(
-                value,
-                style: TextStyle(
-                  fontFamily: AppTheme.headerFont,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w700,
-                  color: rx.textPrimary,
+              Expanded(
+                child: Text(
+                  value,
+                  style: TextStyle(
+                    fontFamily: AppTheme.headerFont,
+                    fontSize: compactValue ? 15 : 24,
+                    height: 1.05,
+                    fontWeight: FontWeight.w700,
+                    color: rx.textPrimary,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 6),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.14),
+                  color: statusColor.withValues(alpha: 0.13),
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
                   status,
                   style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
                     color: statusColor,
                   ),
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            detail,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+              color: rx.textMuted,
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AuthenticatorVaultCard extends StatelessWidget {
+  final int accountCount;
+  final VoidCallback onTap;
+
+  const _AuthenticatorVaultCard({
+    required this.accountCount,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final rx = context.rx;
+    final isDark = context.isDark;
+    return OneUiCard(
+      radius: 26,
+      onTap: onTap,
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          rx.accentSoft.withValues(alpha: isDark ? 0.42 : 0.72),
+          rx.surface,
+        ],
+      ),
+      border: BorderSide(
+        color: rx.accent.withValues(alpha: isDark ? 0.25 : 0.16),
+        width: 0.8,
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 15, 14, 15),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: rx.surface.withValues(alpha: isDark ? 0.7 : 0.9),
+              borderRadius: BorderRadius.circular(15),
+            ),
+            child: Icon(
+              Icons.verified_user_rounded,
+              size: 22,
+              color: rx.accent,
+            ),
+          ),
+          const SizedBox(width: 13),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Rexon Authenticator',
+                  style: AppTheme.headerStyle(
+                    fontSize: 15.5,
+                    color: rx.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  accountCount > 0
+                      ? '$accountCount encrypted 2FA vault ${accountCount == 1 ? 'key' : 'keys'}'
+                      : 'Biometric 2FA TOTP vault',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: rx.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+            decoration: BoxDecoration(
+              color: rx.accent,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.fingerprint_rounded,
+                  size: 15,
+                  color: rx.onAccent,
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  'Unlock',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: rx.onAccent,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1059,51 +1248,82 @@ class _EventRow extends StatelessWidget {
     final rx = context.rx;
     final ended = event.lifecycleAt(now) == EventLifecycle.ended;
     final ongoing = event.lifecycleAt(now) == EventLifecycle.ongoing;
+    final hasStartTime = !event.isAllDay && event.start != null;
     final startLabel =
-        event.isAllDay || event.start == null ? 'ALL DAY' : DateFormat('HH:mm').format(event.start!);
-    final endLabel = event.isAllDay || event.end == null
-        ? null
-        : DateFormat('HH:mm').format(event.end!);
+        hasStartTime ? DateFormat('HH:mm').format(event.start!) : null;
+    final endLabel = !event.isAllDay && event.end != null
+        ? DateFormat('HH:mm').format(event.end!)
+        : null;
+    final subtitleText = (event.location != null &&
+            event.location!.trim().isNotEmpty)
+        ? event.location!.trim()
+        : (event.calendarName != null && event.calendarName!.trim().isNotEmpty
+            ? event.calendarName!.trim()
+            : null);
 
     return InkWell(
       borderRadius: BorderRadius.circular(18),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
         child: Row(
           children: [
             Container(
-              width: 56,
-              padding: const EdgeInsets.symmetric(vertical: 6),
+              width: 4,
+              height: 34,
               decoration: BoxDecoration(
-                color: ongoing
-                    ? badge.color.withValues(alpha: 0.14)
-                    : rx.card,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Column(
-                children: [
-                  Text(
-                    startLabel,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: ongoing
-                          ? badge.color
-                          : (ended ? rx.textMuted : rx.textPrimary),
-                    ),
-                  ),
-                  if (endLabel != null)
-                    Text(
-                      endLabel,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: rx.textMuted,
-                      ),
-                    ),
-                ],
+                color: badge.color,
+                borderRadius: BorderRadius.circular(999),
               ),
             ),
+            const SizedBox(width: 11),
+            if (hasStartTime)
+              Container(
+                width: 52,
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                decoration: BoxDecoration(
+                  color: ongoing
+                      ? badge.color.withValues(alpha: 0.14)
+                      : rx.card,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      startLabel!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: ongoing
+                            ? badge.color
+                            : (ended ? rx.textMuted : rx.textPrimary),
+                      ),
+                    ),
+                    if (endLabel != null)
+                      Text(
+                        endLabel,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: rx.textMuted,
+                        ),
+                      ),
+                  ],
+                ),
+              )
+            else
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: badge.color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(
+                  Icons.event_available_rounded,
+                  size: 19,
+                  color: badge.color,
+                ),
+              ),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -1119,17 +1339,22 @@ class _EventRow extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  if (event.location != null &&
-                      event.location!.trim().isNotEmpty) ...[
+                  if (subtitleText != null) ...[
                     const SizedBox(height: 3),
                     Row(
                       children: [
-                        Icon(Icons.place_outlined,
-                            size: 13, color: rx.textMuted),
+                        Icon(
+                          event.location != null &&
+                                  event.location!.trim().isNotEmpty
+                              ? Icons.place_outlined
+                              : Icons.calendar_today_rounded,
+                          size: 12,
+                          color: rx.textMuted,
+                        ),
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(
-                            event.location!.trim(),
+                            subtitleText,
                             style: TextStyle(
                               fontSize: 12,
                               color: rx.textSecondary,
@@ -1163,15 +1388,17 @@ class _MailRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final rx = context.rx;
     final sender = _senderDisplayName(mail.from);
+    final snippet = mail.snippet.trim();
 
     return InkWell(
       borderRadius: BorderRadius.circular(18),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            EmailSenderAvatar(fromRaw: mail.from, size: 42),
+            EmailSenderAvatar(fromRaw: mail.from, size: 44),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -1194,10 +1421,10 @@ class _MailRow extends StatelessWidget {
                         child: Text(
                           sender,
                           style: TextStyle(
-                            fontSize: 13,
+                            fontSize: 13.5,
                             fontWeight: mail.isUnread
                                 ? FontWeight.w700
-                                : FontWeight.w500,
+                                : FontWeight.w600,
                             color: mail.isUnread
                                 ? rx.textPrimary
                                 : rx.textSecondary,
@@ -1211,28 +1438,41 @@ class _MailRow extends StatelessWidget {
                         mail.dateLabel,
                         style: TextStyle(
                           fontSize: 11.5,
-                          color: rx.textMuted,
+                          fontWeight: mail.isUnread
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: mail.isUnread ? rx.accent : rx.textMuted,
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 2.5),
                   Text(
                     mail.subject,
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight:
-                          mail.isUnread ? FontWeight.w600 : FontWeight.w400,
+                          mail.isUnread ? FontWeight.w600 : FontWeight.w500,
                       color: mail.isUnread ? rx.textPrimary : rx.textSecondary,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
+                  if (snippet.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      snippet,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: rx.textMuted,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ],
               ),
             ),
-            const SizedBox(width: 8),
-            Icon(Icons.chevron_right_rounded, size: 18, color: rx.textMuted),
           ],
         ),
       ),

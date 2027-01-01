@@ -775,9 +775,19 @@ class MainActivity : FlutterFragmentActivity() {
     val route = intent.getStringExtra("open_route")
     val sessionId = intent.getStringExtra("hermes_session_id") ?: ""
     val newChat = intent.getBooleanExtra("hermes_new_chat", false)
+    val mailId = intent.getStringExtra("mail_id") ?: ""
+    val mailThreadId = intent.getStringExtra("mail_thread_id") ?: ""
+    val mailFrom = intent.getStringExtra("mail_from") ?: ""
+    val mailSubject = intent.getStringExtra("mail_subject") ?: ""
+    val mailSnippet = intent.getStringExtra("mail_snippet") ?: ""
     intent.removeExtra("open_route")
     intent.removeExtra("hermes_session_id")
     intent.removeExtra("hermes_new_chat")
+    intent.removeExtra("mail_id")
+    intent.removeExtra("mail_thread_id")
+    intent.removeExtra("mail_from")
+    intent.removeExtra("mail_subject")
+    intent.removeExtra("mail_snippet")
     intent.removeExtra(HomeBackgroundSync.EXTRA_INTERNAL_TOKEN)
     if (!trusted || route.isNullOrEmpty()) return
     val payload =
@@ -785,6 +795,11 @@ class MainActivity : FlutterFragmentActivity() {
             "route" to route,
             "sessionId" to sessionId,
             "newChat" to newChat,
+            "mailId" to mailId,
+            "mailThreadId" to mailThreadId,
+            "mailFrom" to mailFrom,
+            "mailSubject" to mailSubject,
+            "mailSnippet" to mailSnippet,
         )
     if (fromNewIntent && widgetsChannel != null) {
       widgetsChannel?.invokeMethod("openWidgetRoute", payload)
